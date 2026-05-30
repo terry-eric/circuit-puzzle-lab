@@ -1,0 +1,2330 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>電路拼圖模擬器 - 磁吸電子積木</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700;900&display=swap');
+        
+        body {
+            font-family: 'Noto Sans TC', sans-serif;
+            background-color: #0f172a;
+        }
+
+        /* 磨砂金屬質感 */
+        .block-3d {
+            background: linear-gradient(135deg, #374151 0%, #1f2937 100%);
+            box-shadow: 
+                inset 1px 1px 0px rgba(255, 255, 255, 0.15),
+                inset -1px -1px 0px rgba(0, 0, 0, 0.4),
+                0px 4px 10px rgba(0, 0, 0, 0.5);
+            transition: transform 0.2s cubic-bezier(0.175, 0.885, 0.32, 1.275), box-shadow 0.2s;
+        }
+        
+        .block-3d:hover {
+            box-shadow: 
+                inset 1px 1px 0px rgba(255, 255, 255, 0.25),
+                inset -1px -1px 0px rgba(0, 0, 0, 0.5),
+                0px 6px 15px rgba(0, 0, 0, 0.6);
+        }
+
+        /* 拖拽中的半透明樣式 */
+        .dragging {
+            opacity: 0.5;
+            transform: scale(0.9);
+        }
+
+        /* 網格被拖入時的高亮 */
+        .drag-hover {
+            background-color: rgba(6, 182, 212, 0.15) !important;
+            border-color: #06b6d4 !important;
+            box-shadow: 0 0 15px rgba(6, 182, 212, 0.3);
+        }
+
+        /* 電流點點流動動畫 */
+        @keyframes electron-flow {
+            from {
+                stroke-dashoffset: 24;
+            }
+            to {
+                stroke-dashoffset: 0;
+            }
+        }
+        .flow-active {
+            stroke-dasharray: 10 18;
+            animation: electron-flow 3.8s linear infinite;
+        }
+
+        .current-flow-path {
+            filter: drop-shadow(0 0 6px rgba(245, 158, 11, 0.95));
+        }
+
+        /* 蜂鳴器震動 */
+        @keyframes buzz {
+            0%, 100% { transform: scale(1); }
+            50% { transform: scale(1.03); }
+        }
+        .buzz-active {
+            animation: buzz 0.05s linear infinite;
+        }
+
+        /* 短路警告閃爍 */
+        @keyframes short-warning {
+            0%, 100% { background: linear-gradient(135deg, #ef4444 0%, #1f2937 100%); box-shadow: 0 0 20px #ef4444; }
+            50% { background: linear-gradient(135deg, #374151 0%, #1f2937 100%); }
+        }
+        .short-active {
+            animation: short-warning 0.3s linear infinite !important;
+        }
+
+        /* 網格背景 */
+        .grid-bg {
+            background-size: 20px 20px;
+            background-image: 
+                linear-gradient(to right, rgba(255, 255, 255, 0.03) 1px, transparent 1px),
+                linear-gradient(to bottom, rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+        }
+
+        /* 灑花慶祝動畫 */
+        @keyframes confetti-fall {
+            0% { transform: translateY(-10px) rotate(0deg); opacity: 1; }
+            100% { transform: translateY(100vh) rotate(360deg); opacity: 0; }
+        }
+        .confetti {
+            position: absolute;
+            width: 10px;
+            height: 10px;
+            animation: confetti-fall 3s linear forwards;
+        }
+    </style>
+</head>
+<body class="text-slate-100 min-h-screen flex flex-col overflow-x-hidden grid-bg">
+
+    <!-- 頂部導覽列 -->
+    <header class="border-b border-slate-800 bg-slate-900/80 backdrop-blur-md sticky top-0 z-50 px-6 py-4 flex flex-wrap justify-between items-center gap-4">
+        <div class="flex items-center gap-3">
+            <span class="text-3xl">🔌</span>
+            <div>
+                <h1 class="text-xl font-black tracking-wider bg-gradient-to-r from-cyan-400 to-amber-400 bg-clip-text text-transparent">
+                    電路拼圖模擬器
+                </h1>
+                <p class="text-xs text-slate-400">磁吸電子積木實境拼裝與模擬教學</p>
+            </div>
+        </div>
+
+        <div class="flex items-center gap-4">
+            <!-- 靜音切換 -->
+            <button id="btn-mute" class="px-3 py-2 bg-slate-800 hover:bg-slate-700 rounded-lg text-sm font-semibold flex items-center gap-2 transition">
+                <span id="mute-icon">🔊</span> <span id="mute-text">有聲模式</span>
+            </button>
+            <button id="btn-reset" class="px-3 py-2 bg-red-950/40 hover:bg-red-900/60 border border-red-800/50 rounded-lg text-sm font-semibold text-red-200 transition">
+                重置電路
+            </button>
+        </div>
+    </header>
+
+    <!-- 主區塊 -->
+    <main class="flex-1 max-w-[1600px] w-full mx-auto p-4 md:p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+        
+        <!-- 左側：關卡指南 -->
+        <section class="lg:col-span-3 lg:order-1 flex flex-col gap-6 min-w-0">
+            
+            <!-- 關卡選擇器 -->
+            <div id="level-drawer" class="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 shadow-xl overflow-hidden">
+                <h2 class="text-lg font-bold text-amber-400 flex items-center gap-2">
+                    <span>🏆</span> 選擇任務挑戰
+                </h2>
+                <span id="current-level-label" class="block text-xs text-slate-400 mt-1 mb-4 truncate">讀取中...</span>
+                <div>
+                    <div class="grid grid-cols-1 gap-2 max-h-64 overflow-y-auto pr-1" id="level-list">
+                        <!-- 關卡按鈕動態生成 -->
+                    </div>
+                </div>
+
+                <!-- 當前關卡目標 -->
+                <div class="mt-4 p-4 bg-slate-950/60 rounded-xl border border-slate-800/50">
+                    <h3 class="text-sm font-bold text-slate-300 flex items-center gap-1">
+                        🎯 <span id="level-title">讀取中...</span>
+                    </h3>
+                    <p class="text-xs text-slate-400 mt-2 leading-relaxed" id="level-desc">
+                        載入中...
+                    </p>
+                </div>
+
+                <div class="mt-4 border-t border-slate-800/70 pt-4">
+                    <div class="flex items-center justify-between gap-2">
+                        <h3 class="text-sm font-bold text-cyan-300 flex items-center gap-1">
+                            ⚡ <span>範例電路</span>
+                        </h3>
+                        <span class="text-[10px] font-bold text-slate-500 uppercase tracking-wider">一鍵載入</span>
+                    </div>
+                    <div class="grid grid-cols-1 gap-2 mt-3" id="example-list">
+                        <!-- 範例電路按鈕動態生成 -->
+                    </div>
+                </div>
+            </div>
+
+        </section>
+
+        <!-- 中間：電路拼圖板 -->
+        <section class="lg:col-span-6 lg:order-2 flex flex-col gap-4 min-w-0">
+            
+            <!-- 短路與訊息警示區 -->
+            <div id="alert-banner" class="hidden bg-red-900/80 border border-red-500 text-red-100 px-4 py-3 rounded-xl flex items-center justify-between shadow-lg animate-pulse">
+                <div class="flex items-center gap-3">
+                    <span class="text-xl">⚠️</span>
+                    <div>
+                        <strong class="font-bold">電路發生短路！</strong>
+                        <span class="text-xs block text-red-200">電源正負極直接導通，請加入電阻、LED等負載以防燒毀電池。</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 主畫板 -->
+            <div class="bg-slate-950 border-2 border-slate-800 rounded-3xl p-6 shadow-2xl flex flex-col items-center justify-center relative min-h-[500px] overflow-hidden">
+                
+                <!-- 網格容器 -->
+                <div id="circuit-board" class="grid gap-3 p-4 bg-slate-900/40 rounded-2xl border border-slate-800/80 relative max-w-full overflow-auto">
+                    <!-- 網格單元格動態生成 -->
+                </div>
+
+                <!-- 🗑️ 拖曳回收垃圾桶 -->
+                <div id="trash-zone" class="w-full max-w-md mt-4 p-4 border-2 border-dashed border-slate-800 hover:border-red-500/50 bg-slate-900/30 hover:bg-red-950/10 rounded-2xl flex items-center justify-center gap-3 text-slate-500 hover:text-red-400 transition-all cursor-pointer">
+                    <span class="text-2xl">🗑️</span>
+                    <span class="text-xs font-bold tracking-wider">將板上積木「拖曳至此」或「點選此處」清空</span>
+                </div>
+
+                <!-- 浮動提示 -->
+                <div class="mt-4 text-center text-xs text-slate-500 space-y-1">
+                    <p>💡 提示：<span class="text-slate-300 font-bold">按住積木拖拽</span> 即可移動或放入板中；<span class="text-slate-300 font-bold">單擊</span> 已放置積木可順時針旋轉 90°。</p>
+                    <p>輕觸按鈕需要<span class="text-yellow-400 font-bold">持續按住</span>才會導通；撥動開關上有<span class="text-red-400 font-bold">金屬桿點擊</span>直接切換。</p>
+                </div>
+
+                <!-- 🏆 通關成功浮動卡片 -->
+                <div id="success-overlay" class="hidden absolute bottom-4 left-4 right-4 bg-slate-900/95 border-2 border-amber-500 backdrop-blur-md rounded-2xl p-4 flex flex-col md:flex-row items-center justify-between gap-4 z-40 shadow-2xl shadow-amber-500/20 animate-fade-in">
+                    <div class="flex items-center gap-3 text-left">
+                        <span class="text-4xl">🎉</span>
+                        <div>
+                            <h3 class="text-lg font-black text-amber-400">挑戰成功！已導通完美迴路</h3>
+                            <p class="text-xs text-slate-400 mt-0.5" id="success-message">您可以隨意切換開關、觀察各元件的實際壓降與電流流向。</p>
+                        </div>
+                    </div>
+                    <div class="flex items-center gap-3">
+                        <button id="btn-inspect" onclick="document.getElementById('success-overlay').classList.add('hidden')" class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold rounded-lg border border-slate-700 transition">
+                            留在本關觀察
+                        </button>
+                        <button id="btn-next-level" class="px-6 py-2.5 bg-gradient-to-r from-amber-500 to-yellow-500 hover:from-amber-600 hover:to-yellow-600 text-slate-950 font-black text-sm rounded-xl shadow-lg transition">
+                            進入下一關 ➔
+                        </button>
+                    </div>
+                </div>
+
+            </div>
+
+        </section>
+
+        <!-- 右側：元件清單（庫存） -->
+        <section class="lg:col-span-3 lg:order-3 flex flex-col gap-6 min-w-0">
+            <div class="bg-slate-900/90 border border-slate-800 rounded-2xl p-5 shadow-xl flex-1 flex flex-col min-w-0 overflow-hidden">
+                <div class="flex flex-col gap-2 mb-4 min-w-0">
+                    <h2 class="text-lg font-bold text-cyan-400 flex items-center gap-2">
+                        <span>📦</span> 磁吸積木盒
+                    </h2>
+                    <span id="place-mode-indicator" class="text-xs bg-slate-950 text-slate-400 px-2 py-1 rounded border border-slate-800 min-w-0 truncate">
+                        拖拽或單擊空地放置元件
+                    </span>
+                </div>
+
+                <!-- 選擇工具 / 移除工具 -->
+                <div class="grid grid-cols-2 gap-2 mb-4">
+                    <button id="tool-select" class="py-2 px-3 rounded-lg text-xs font-bold border flex items-center justify-center gap-2 transition bg-cyan-600 border-cyan-400 text-white shadow-md shadow-cyan-500/10">
+                        <span>👆</span> 拖曳/旋轉模式
+                    </button>
+                    <button id="tool-delete" class="py-2 px-3 rounded-lg text-xs font-bold border border-slate-800 bg-slate-950 text-slate-400 hover:text-red-400 hover:border-red-900/50 flex items-center justify-center gap-2 transition">
+                        <span>🗑️</span> 點擊拆除模式
+                    </button>
+                </div>
+
+                <!-- 元件清單 -->
+                <div class="grid grid-cols-2 gap-3 overflow-y-auto overflow-x-hidden max-h-[520px] pr-1 flex-1 min-w-0" id="inventory-list">
+                    <!-- 元件卡片動態生成 -->
+                </div>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- 底部資訊 -->
+    <footer class="border-t border-slate-800 bg-slate-950 py-4 px-6 text-center text-xs text-slate-500">
+        電路拼圖模擬器 © 2026 - 磁吸式電子積木教學版。採用 Web Audio 音效與真實 Kirchhoff 物理物理模擬。
+    </footer>
+
+    <!-- 音效與核心邏輯代碼 -->
+    <script>
+        // --- 1. 音效管理器 (Web Audio API) ---
+        class SoundManager {
+            constructor() {
+                this.ctx = null;
+                this.muted = false;
+                this.buzzerOsc = null;
+                this.buzzerGain = null;
+            }
+
+            init() {
+                if (!this.ctx) {
+                    this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+                }
+            }
+
+            ensureActive() {
+                this.init();
+                if (this.ctx && this.ctx.state === 'suspended') {
+                    this.ctx.resume().catch(() => {});
+                }
+            }
+
+            playClick() {
+                if (this.muted) return;
+                this.ensureActive();
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+
+                osc.type = 'sine';
+                osc.frequency.setValueAtTime(1200, this.ctx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(300, this.ctx.currentTime + 0.1);
+
+                gain.gain.setValueAtTime(0.05, this.ctx.currentTime);
+                gain.gain.linearRampToValueAtTime(0.001, this.ctx.currentTime + 0.1);
+
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.1);
+            }
+
+            playToggle() {
+                if (this.muted) return;
+                this.ensureActive();
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+
+                osc.type = 'triangle';
+                osc.frequency.setValueAtTime(400, this.ctx.currentTime);
+                osc.frequency.setValueAtTime(600, this.ctx.currentTime + 0.04);
+
+                gain.gain.setValueAtTime(0.1, this.ctx.currentTime);
+                gain.gain.linearRampToValueAtTime(0.001, this.ctx.currentTime + 0.08);
+
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.08);
+            }
+
+            startBuzzer(current = 0.01) {
+                if (this.muted) {
+                    this.stopBuzzer();
+                    return;
+                }
+                this.ensureActive();
+                const volume = Math.max(0.035, Math.min(0.12, 0.025 + current * 3.2));
+                const frequency = Math.max(520, Math.min(1100, 620 + current * 9000));
+
+                if (this.buzzerOsc && this.buzzerGain) {
+                    this.buzzerOsc.frequency.setTargetAtTime(frequency, this.ctx.currentTime, 0.04);
+                    this.buzzerGain.gain.setTargetAtTime(volume, this.ctx.currentTime, 0.04);
+                    return;
+                }
+
+                this.buzzerOsc = this.ctx.createOscillator();
+                this.buzzerGain = this.ctx.createGain();
+                this.buzzerOsc.connect(this.buzzerGain);
+                this.buzzerGain.connect(this.ctx.destination);
+
+                this.buzzerOsc.type = 'square';
+                this.buzzerOsc.frequency.setValueAtTime(frequency, this.ctx.currentTime);
+
+                this.buzzerGain.gain.setValueAtTime(0.001, this.ctx.currentTime);
+                this.buzzerGain.gain.linearRampToValueAtTime(volume, this.ctx.currentTime + 0.04);
+                this.buzzerOsc.start();
+            }
+
+            stopBuzzer() {
+                if (this.buzzerOsc) {
+                    try {
+                        this.buzzerOsc.stop();
+                    } catch(e){}
+                    this.buzzerOsc = null;
+                    this.buzzerGain = null;
+                }
+            }
+
+            playSuccess() {
+                if (this.muted) return;
+                this.ensureActive();
+                const now = this.ctx.currentTime;
+                
+                const playNote = (freq, start, duration) => {
+                    const osc = this.ctx.createOscillator();
+                    const gain = this.ctx.createGain();
+                    osc.connect(gain);
+                    gain.connect(this.ctx.destination);
+                    osc.type = 'sine';
+                    osc.frequency.setValueAtTime(freq, now + start);
+                    gain.gain.setValueAtTime(0, now + start);
+                    gain.gain.linearRampToValueAtTime(0.1, now + start + 0.02);
+                    gain.gain.exponentialRampToValueAtTime(0.001, now + start + duration);
+                    osc.start(now + start);
+                    osc.stop(now + start + duration);
+                };
+
+                playNote(523.25, 0, 0.3);
+                playNote(659.25, 0.1, 0.3);
+                playNote(783.99, 0.2, 0.3);
+                playNote(1046.50, 0.3, 0.6);
+            }
+
+            playShortWarning() {
+                if (this.muted) return;
+                this.ensureActive();
+                const osc = this.ctx.createOscillator();
+                const gain = this.ctx.createGain();
+                osc.connect(gain);
+                gain.connect(this.ctx.destination);
+
+                osc.type = 'sawtooth';
+                osc.frequency.setValueAtTime(100, this.ctx.currentTime);
+                osc.frequency.linearRampToValueAtTime(50, this.ctx.currentTime + 0.3);
+
+                gain.gain.setValueAtTime(0.15, this.ctx.currentTime);
+                gain.gain.linearRampToValueAtTime(0.001, this.ctx.currentTime + 0.3);
+
+                osc.start();
+                osc.stop(this.ctx.currentTime + 0.3);
+            }
+        }
+
+        const sound = new SoundManager();
+
+        // 磁吸接孔基準座標映射 (以SVG 100x100 幾何中心為準)
+        // 0: 上, 1: 右, 2: 下, 3: 左
+        function getPortCoords(dir) {
+            const coords = [
+                { x: 50, y: 0 },   // 0: 上
+                { x: 100, y: 50 }, // 1: 右
+                { x: 50, y: 100 }, // 2: 下
+                { x: 0, y: 50 }    // 3: 左
+            ];
+            return coords[dir];
+        }
+
+        // --- 2. 元件定義資料庫 ---
+        const COMPONENT_TYPES = {
+            'wire-i': {
+                name: '直線導線',
+                icon: '➖',
+                basePorts: [false, true, false, true],
+                desc: '基礎直導線，負責串接兩側積木。'
+            },
+            'wire-l': {
+                name: '角線導線',
+                icon: 'Corner',
+                basePorts: [false, true, true, false],
+                desc: '90度轉角導線，用於改變電路走向。'
+            },
+            'wire-t': {
+                name: 'T型分流器',
+                icon: 'T-Shape',
+                basePorts: [true, true, false, true],
+                desc: '三路分流器，建立並聯電路必備。'
+            },
+            'battery': {
+                name: '9V直流電源',
+                icon: '🔋',
+                basePorts: [false, true, false, true], // 左負(-) 右正(+)
+                desc: '提供9V電能的黑色主體電池盒。'
+            },
+            'switch': {
+                name: '撥動開關',
+                icon: '🎛️',
+                basePorts: [false, true, false, true],
+                desc: '切換型開關，點擊可切換開/關狀態並保持。'
+            },
+            'button': {
+                name: '輕觸按鈕',
+                icon: '🔘',
+                basePorts: [false, true, false, true],
+                desc: '按壓式按鈕，滑鼠/手指按住時導通，放開時自動彈起斷開。'
+            },
+            'led-green': {
+                name: '綠色發光二極體',
+                icon: '🟢 LED',
+                basePorts: [false, true, false, true], // 左陽極(A) 右陰極(K)
+                desc: '具 0.7V 門檻壓降的極性元件。導通時發出綠光。'
+            },
+            'led-red': {
+                name: '紅色發光二極體',
+                icon: '🔴 LED',
+                basePorts: [false, true, false, true], // 左陽極(A) 右陰極(K)
+                desc: '具 0.7V 門檻壓降的極性元件。導通時發出紅光。'
+            },
+            'resistor': {
+                name: '1K 限流電阻',
+                icon: '电阻',
+                basePorts: [false, true, false, true],
+                desc: '1K 歐姆 (1000Ω) 限流保護電阻，在電路中降壓限流。'
+            },
+            'buzzer': {
+                name: '極性蜂鳴器',
+                icon: '📢',
+                basePorts: [false, true, false, true], // 左負(-) 右正(+)
+                desc: '具極性的發生元件。通電後會發出尖銳嗶聲。'
+            },
+            'capacitor': {
+                name: '1000uF 儲能電容器',
+                icon: 'capacitor',
+                basePorts: [false, true, false, true], // 左負(-) 右正(+)
+                desc: '1000uF 電容，可以儲存並釋放電能，提供延時斷電效果。'
+            }
+        };
+
+        // --- 3. 關卡設定資料庫 ---
+        const LEVELS = [
+            {
+                id: 1,
+                title: '基礎單迴路：點亮 LED',
+                desc: '請在板上拼裝出一個封閉迴路，連接9V電池、開關/按鈕、1K限流電阻與綠色 LED。注意：二極體（LED）有 0.7V 單向導通性（極性），需要使開關閉合，綠色 LED 才會亮起！',
+                gridSize: [4, 4],
+                inventory: {
+                    'battery': 1,
+                    'switch': 1,
+                    'button': 1,
+                    'led-green': 1,
+                    'resistor': 1,
+                    'wire-l': 4,
+                    'wire-i': 2
+                },
+                fixed: [],
+                winCheck: (grid) => {
+                    let ledFoundAndEnergized = false;
+                    for (let r = 0; r < grid.length; r++) {
+                        for (let c = 0; c < grid[r].length; c++) {
+                            const comp = grid[r][c];
+                            if (comp && comp.type === 'led-green' && comp.energized && comp.current > 0) {
+                                ledFoundAndEnergized = true;
+                            }
+                        }
+                    }
+                    return ledFoundAndEnergized;
+                }
+            },
+            {
+                id: 2,
+                title: '並聯電路與蜂鳴器挑戰',
+                desc: '利用 T 型分流器建立一個並聯電路，讓綠色 LED 與極性蜂鳴器同時工作！提示：蜂鳴器帶有「+」號的一端（正極）必須面向電流流入的方向（接電源正極）。',
+                gridSize: [5, 5],
+                inventory: {
+                    'battery': 1,
+                    'switch': 1,
+                    'button': 1,
+                    'led-green': 1,
+                    'buzzer': 1,
+                    'wire-t': 2,
+                    'wire-l': 6,
+                    'wire-i': 4
+                },
+                fixed: [],
+                winCheck: (grid) => {
+                    let ledActive = false;
+                    let buzzerActive = false;
+                    for (let r = 0; r < grid.length; r++) {
+                        for (let c = 0; c < grid[r].length; c++) {
+                            const comp = grid[r][c];
+                            if (comp && comp.energized && comp.current > 0) {
+                                if (comp.type === 'led-green') ledActive = true;
+                                if (comp.type === 'buzzer' && comp.state.correctPolarity) buzzerActive = true;
+                            }
+                        }
+                    }
+                    return ledActive && buzzerActive;
+                }
+            },
+            {
+                id: 3,
+                title: '邏輯 AND 閘挑戰（雙控制開關）',
+                desc: '在工廠安全控制中，常需要兩個開關同時按下機器才啟動。請用兩個開關（或按鈕）「串聯」控制一個紅色 LED。只有在「兩個開關同時閉合」時，紅色 LED 才會亮起。這是一個典型的「與門（AND Gate）」！',
+                gridSize: [5, 5],
+                inventory: {
+                    'battery': 1,
+                    'switch': 1,
+                    'button': 1,
+                    'led-red': 1,
+                    'wire-l': 4,
+                    'wire-i': 4
+                },
+                fixed: [],
+                winCheck: (grid) => {
+                    let redLedActive = false;
+                    let activeSwitches = 0;
+                    for (let r = 0; r < grid.length; r++) {
+                        for (let c = 0; c < grid[r].length; c++) {
+                            const comp = grid[r][c];
+                            if (comp) {
+                                if (comp.type === 'led-red' && comp.energized && comp.current > 0) redLedActive = true;
+                                if ((comp.type === 'switch' || comp.type === 'button') && comp.state.closed) activeSwitches++;
+                            }
+                        }
+                    }
+                    return redLedActive && activeSwitches === 2;
+                }
+            },
+            {
+                id: 4,
+                title: '電容充放電儲能延時',
+                desc: '利用輕觸按鈕按壓充電！按住輕觸按鈕對電容進行 9V 快速充電，放開按鈕後，電容會作為備用電源，將儲存電能緩緩釋放給綠色 LED，達到延時熄滅功能。親自按一下體驗！',
+                gridSize: [5, 5],
+                inventory: {
+                    'battery': 1,
+                    'button': 1,
+                    'capacitor': 1,
+                    'led-green': 1,
+                    'wire-t': 2,
+                    'wire-l': 6,
+                    'wire-i': 2
+                },
+                fixed: [],
+                winCheck: (grid) => {
+                    let hasCap = false;
+                    let hasLed = false;
+                    let reachedHighCharge = false;
+                    for (let r = 0; r < grid.length; r++) {
+                        for (let c = 0; c < grid[r].length; c++) {
+                            const comp = grid[r][c];
+                            if (comp) {
+                                if (comp.type === 'capacitor') {
+                                    hasCap = true;
+                                    if (comp.state.charge > 80) reachedHighCharge = true;
+                                }
+                                if (comp.type === 'led-green') hasLed = true;
+                            }
+                        }
+                    }
+                    return hasCap && hasLed && reachedHighCharge;
+                }
+            },
+            {
+                id: 5,
+                title: '自由沙盒探索模式',
+                desc: '在這裡，所有磁吸積木全部「無限供應」！你可以自由設計與拼接任何你想要的電路，測試並聯、串聯、極性、1K電阻降壓限流與電容延時放電現象，不受任何關卡任務拘束。',
+                gridSize: [6, 5],
+                inventory: {
+                    'battery': 99,
+                    'switch': 99,
+                    'button': 99,
+                    'led-green': 99,
+                    'led-red': 99,
+                    'resistor': 99,
+                    'buzzer': 99,
+                    'capacitor': 99,
+                    'wire-i': 99,
+                    'wire-l': 99,
+                    'wire-t': 99
+                },
+                fixed: [],
+                winCheck: () => false
+            }
+        ];
+
+        const SANDBOX_LEVEL_INDEX = LEVELS.findIndex(lvl => lvl.id === 5);
+        const EXAMPLE_CIRCUITS = [
+            {
+                name: '串聯 LED + 1K',
+                badge: '串聯',
+                desc: '9V 電池、開關、1K 電阻與綠色 LED 串聯，形成完整回路。',
+                parts: [
+                    { r: 0, c: 0, type: 'wire-l', rotation: 0 },
+                    { r: 0, c: 1, type: 'battery', rotation: 0 },
+                    { r: 0, c: 2, type: 'switch', rotation: 0, state: { closed: true } },
+                    { r: 0, c: 3, type: 'resistor', rotation: 0 },
+                    { r: 0, c: 4, type: 'led-green', rotation: 0 },
+                    { r: 0, c: 5, type: 'wire-l', rotation: 1 },
+                    { r: 1, c: 0, type: 'wire-i', rotation: 1 },
+                    { r: 1, c: 5, type: 'wire-i', rotation: 1 },
+                    { r: 2, c: 0, type: 'wire-i', rotation: 1 },
+                    { r: 2, c: 5, type: 'wire-i', rotation: 1 },
+                    { r: 3, c: 0, type: 'wire-i', rotation: 1 },
+                    { r: 3, c: 5, type: 'wire-i', rotation: 1 },
+                    { r: 4, c: 0, type: 'wire-l', rotation: 3 },
+                    { r: 4, c: 1, type: 'wire-i', rotation: 0 },
+                    { r: 4, c: 2, type: 'wire-i', rotation: 0 },
+                    { r: 4, c: 3, type: 'wire-i', rotation: 0 },
+                    { r: 4, c: 4, type: 'wire-i', rotation: 0 },
+                    { r: 4, c: 5, type: 'wire-l', rotation: 2 }
+                ]
+            },
+            {
+                name: '並聯分流 LED',
+                badge: '分流',
+                desc: '右側為正端、左側為負端；上路 LED 直接導通，下路加 1K 電阻，所以兩路電流與亮度不同。',
+                parts: [
+                    { r: 0, c: 0, type: 'wire-l', rotation: 0 },
+                    { r: 0, c: 1, type: 'wire-i', rotation: 0 },
+                    { r: 0, c: 2, type: 'battery', rotation: 0 },
+                    { r: 0, c: 3, type: 'wire-i', rotation: 0 },
+                    { r: 0, c: 4, type: 'wire-i', rotation: 0 },
+                    { r: 0, c: 5, type: 'wire-l', rotation: 1 },
+                    { r: 1, c: 0, type: 'wire-t', rotation: 1 },
+                    { r: 1, c: 1, type: 'wire-i', rotation: 0 },
+                    { r: 1, c: 2, type: 'wire-i', rotation: 0 },
+                    { r: 1, c: 3, type: 'wire-i', rotation: 0 },
+                    { r: 1, c: 4, type: 'led-green', rotation: 2 },
+                    { r: 1, c: 5, type: 'wire-t', rotation: 3 },
+                    { r: 2, c: 0, type: 'wire-i', rotation: 1 },
+                    { r: 2, c: 5, type: 'wire-i', rotation: 1 },
+                    { r: 3, c: 0, type: 'wire-t', rotation: 1 },
+                    { r: 3, c: 1, type: 'wire-i', rotation: 0 },
+                    { r: 3, c: 2, type: 'wire-i', rotation: 0 },
+                    { r: 3, c: 3, type: 'led-red', rotation: 2 },
+                    { r: 3, c: 4, type: 'resistor', rotation: 0 },
+                    { r: 3, c: 5, type: 'wire-t', rotation: 3 }
+                ]
+            },
+            {
+                name: '電容充放電 LED',
+                badge: '電容',
+                desc: '開關閉合時電容充電；打開開關後，電容會經由 LED 放電並逐漸變暗。',
+                parts: [
+                    { r: 0, c: 0, type: 'wire-l', rotation: 0 },
+                    { r: 0, c: 1, type: 'battery', rotation: 0 },
+                    { r: 0, c: 2, type: 'switch', rotation: 0, state: { closed: true } },
+                    { r: 0, c: 3, type: 'wire-l', rotation: 1 },
+                    { r: 1, c: 0, type: 'wire-i', rotation: 1 },
+                    { r: 1, c: 3, type: 'wire-i', rotation: 1 },
+                    { r: 2, c: 0, type: 'wire-t', rotation: 1 },
+                    { r: 2, c: 1, type: 'wire-i', rotation: 0 },
+                    { r: 2, c: 2, type: 'capacitor', rotation: 0 },
+                    { r: 2, c: 3, type: 'wire-t', rotation: 0 },
+                    { r: 2, c: 4, type: 'led-green', rotation: 0 },
+                    { r: 2, c: 5, type: 'wire-l', rotation: 1 },
+                    { r: 3, c: 0, type: 'wire-i', rotation: 1 },
+                    { r: 3, c: 5, type: 'wire-i', rotation: 1 },
+                    { r: 4, c: 0, type: 'wire-l', rotation: 3 },
+                    { r: 4, c: 1, type: 'wire-i', rotation: 0 },
+                    { r: 4, c: 2, type: 'wire-i', rotation: 0 },
+                    { r: 4, c: 3, type: 'wire-i', rotation: 0 },
+                    { r: 4, c: 4, type: 'wire-i', rotation: 0 },
+                    { r: 4, c: 5, type: 'wire-l', rotation: 2 }
+                ]
+            }
+        ];
+
+        // --- 4. 遊戲狀態與全新自定義 Pointer 拖拽系統變數 ---
+        let currentLevelIndex = 0;
+        let activeTool = 'select'; // 'select' / 'delete'
+        let selectedInventoryType = null;
+        let activeExampleIndex = null;
+        let boardGrid = [];
+        let levelInventory = {};
+        let capacitorTimer = null;
+        let lastCircuitRenderSignature = '';
+        const CAPACITANCE_FARADS = 0.001; // 1000uF
+        const CAP_SIM_DT = 0.045; // visualized seconds per tick, tuned for readable RC fade
+        const CAP_SERIES_RESISTANCE = 330; // avoids treating an uncharged capacitor as a fault short
+        const MIN_VISIBLE_CURRENT = 0.00005; // 0.05mA: below this, treat the branch as visually off/open
+        
+        let isDragging = false; // 全域定時器鎖：拖曳時暫停 redraw 避免 DOM 移動時抖動
+        let activeDrag = null;  // 記錄當前正在拖拽的積木資訊
+        let dragClone = null;   // 固定的懸浮 DOM 複製體
+
+        // --- 5. 初始化網頁 ---
+        window.onload = function() {
+            sound.init();
+            initLevelList();
+            initExampleList();
+            loadLevel(0);
+            setupEventListeners();
+            setupGlobalDragEvents();
+            
+            // 啟動電容充放電與即時電路刷新定時器 (100ms 一次)
+            capacitorTimer = setInterval(simulateCapacitorsAndCircuit, 100);
+        };
+
+        // --- 6. 全域拖曳事件監聽 ---
+        function setupGlobalDragEvents() {
+            // 已全由 Pointer Drag 系統在 startDrag() 中一體化接管
+        }
+
+        // --- 7. 全端統一 PointerEvents 拖曳與點擊分離系統 ---
+        function startDrag(e, dragInfo) {
+            e.preventDefault();
+            sound.init();
+            
+            const startX = e.clientX;
+            const startY = e.clientY;
+            const startTime = Date.now();
+            
+            activeDrag = {
+                info: dragInfo,
+                startX,
+                startY,
+                startTime,
+                hasMoved: false
+            };
+
+            // 🤖【輕觸按鈕物理特徵】：如果是按鍵開關，按下時立刻接通並重新模擬
+            let isMomentaryButton = false;
+            if (dragInfo.source === 'board' && dragInfo.comp && dragInfo.comp.type === 'button') {
+                isMomentaryButton = true;
+                dragInfo.comp.state.closed = true;
+                sound.playToggle();
+                simulateCapacitorsAndCircuit();
+            }
+
+            // 在 window 級別監聽以防滑鼠/手指移出原本的元件
+            window.addEventListener('pointermove', onPointerMove);
+            window.addEventListener('pointerup', onPointerUp);
+            window.addEventListener('pointercancel', onPointerCancel);
+
+            function onPointerMove(moveEvent) {
+                const dx = moveEvent.clientX - startX;
+                const dy = moveEvent.clientY - startY;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+
+                // 為了防抖動，移動距離大於 12 像素判定為拖曳
+                if (!activeDrag.hasMoved && dist > 12) {
+                    activeDrag.hasMoved = true;
+                    isDragging = true; // 鎖定刷新
+
+                    // 如果是輕觸按鈕，一經拖曳即視為手指離開，接通斷開
+                    if (isMomentaryButton) {
+                        dragInfo.comp.state.closed = false;
+                        simulateCapacitorsAndCircuit();
+                    }
+
+                    createDragClone(dragInfo, moveEvent.clientX, moveEvent.clientY);
+                }
+
+                if (dragClone) {
+                    // 更新虛擬塊位置
+                    dragClone.style.left = `${moveEvent.clientX - 45}px`;
+                    dragClone.style.top = `${moveEvent.clientY - 45}px`;
+
+                    // 高亮落點網格與垃圾桶
+                    document.querySelectorAll('.board-cell').forEach(el => el.classList.remove('drag-hover'));
+                    document.getElementById('trash-zone').classList.remove('bg-red-950/30', 'border-red-500');
+
+                    const elemUnder = document.elementFromPoint(moveEvent.clientX, moveEvent.clientY);
+                    if (elemUnder) {
+                        const cellUnder = elemUnder.closest('.board-cell');
+                        if (cellUnder) {
+                            cellUnder.classList.add('drag-hover');
+                        }
+                        const trashUnder = elemUnder.closest('#trash-zone');
+                        if (trashUnder) {
+                            trashUnder.classList.add('bg-red-950/30', 'border-red-500');
+                        }
+                    }
+                }
+            }
+
+            function onPointerUp(upEvent) {
+                const duration = Date.now() - startTime;
+                // 擴大點擊判定時間至 450ms，確保正常手速觸控能 100% 成功點擊旋轉
+                const clicked = !activeDrag.hasMoved && duration < 450;
+                const wasMoved = activeDrag.hasMoved;
+
+                // 【時序優化】：先執行點擊/落點修改底層資料狀態
+                if (isMomentaryButton && wasMoved) {
+                    dragInfo.comp.state.closed = false;
+                    sound.playToggle();
+                    handleDrop(upEvent.clientX, upEvent.clientY);
+                } else if (isMomentaryButton) {
+                    // 按鈕鬆開時自動彈起
+                    dragInfo.comp.state.closed = false;
+                    sound.playToggle();
+                } else if (clicked) {
+                    // 執行點擊旋轉或撥動開關切換
+                    handleCompClick(e, e.target, dragInfo);
+                } else if (wasMoved) {
+                    // 執行放手落點
+                    handleDrop(upEvent.clientX, upEvent.clientY);
+                }
+
+                // 最後統一進行清理並觸發全盤更新重繪
+                cleanup();
+            }
+
+            function onPointerCancel() {
+                if (isMomentaryButton) {
+                    dragInfo.comp.state.closed = false;
+                }
+                cleanup();
+            }
+
+            function cleanup() {
+                window.removeEventListener('pointermove', onPointerMove);
+                window.removeEventListener('pointerup', onPointerUp);
+                window.removeEventListener('pointercancel', onPointerCancel);
+
+                if (dragClone) {
+                    document.body.removeChild(dragClone);
+                    dragClone = null;
+                }
+                
+                document.querySelectorAll('.board-cell').forEach(el => el.classList.remove('drag-hover'));
+                document.getElementById('trash-zone').classList.remove('bg-red-950/30', 'border-red-500');
+
+                isDragging = false;
+                simulateCapacitorsAndCircuit();
+            }
+        }
+
+        // 建立浮動的拖拽 SVG 複製品
+        function createDragClone(dragInfo, x, y) {
+            dragClone = document.createElement('div');
+            dragClone.className = "fixed w-20 h-20 md:w-24 md:h-24 pointer-events-none z-50 block-3d rounded-xl flex items-center justify-center opacity-85 shadow-2xl overflow-visible";
+            dragClone.style.left = `${x - 45}px`;
+            dragClone.style.top = `${y - 45}px`;
+
+            let type = dragInfo.type;
+            let rotation = 0;
+            if (dragInfo.source === 'board') {
+                type = dragInfo.comp.type;
+                rotation = dragInfo.comp.rotation;
+            }
+
+            // 臨時虛擬組件供內部 SVG 渲染
+            const tempComp = { type: type, rotation: rotation, energized: false, current: 0, state: { closed: false, charge: 0 } };
+            dragClone.innerHTML = getComponentSVG(tempComp, -9, -9);
+            dragClone.style.transform = `rotate(${rotation * 90}deg)`;
+
+            document.body.appendChild(dragClone);
+        }
+
+        // 處理拖拽釋放
+        function handleDrop(clientX, clientY) {
+            const elem = document.elementFromPoint(clientX, clientY);
+            if (!elem) return;
+
+            // 1. 放至垃圾桶進行回收
+            const trashZone = elem.closest('#trash-zone');
+            if (trashZone) {
+                if (activeDrag.info.source === 'board') {
+                    removeComponent(activeDrag.info.r, activeDrag.info.c);
+                }
+                return;
+            }
+
+            // 2. 放至網格單元
+            const cell = elem.closest('.board-cell');
+            if (cell) {
+                const r = parseInt(cell.getAttribute('data-r'));
+                const c = parseInt(cell.getAttribute('data-c'));
+
+                if (activeDrag.info.source === 'inventory') {
+                    if (boardGrid[r][c] === null) {
+                        placeComponent(r, c, activeDrag.info.type);
+                    } else {
+                        sound.playShortWarning();
+                    }
+                } else if (activeDrag.info.source === 'board') {
+                    const srcR = activeDrag.info.r;
+                    const srcC = activeDrag.info.c;
+                    const sourceComp = boardGrid[srcR][srcC];
+
+                    if (sourceComp && !sourceComp.fixed) {
+                        if (boardGrid[r][c] === null) {
+                            boardGrid[r][c] = sourceComp;
+                            boardGrid[srcR][srcC] = null;
+                            sound.playClick();
+                        } else if (!boardGrid[r][c].fixed) {
+                            // 交換位置
+                            const temp = boardGrid[r][c];
+                            boardGrid[r][c] = sourceComp;
+                            boardGrid[srcR][srcC] = temp;
+                            sound.playClick();
+                        }
+                    }
+                }
+            }
+
+            renderBoard();
+        }
+
+        // 處理精密點擊事件 (單擊旋轉/開關切換)
+        function handleCompClick(e, target, dragInfo) {
+            if (dragInfo.source !== 'board') return;
+
+            const r = dragInfo.r;
+            const c = dragInfo.c;
+            const comp = boardGrid[r][c];
+            if (!comp) return;
+
+            if (activeTool === 'delete') {
+                if (comp.fixed) return;
+                removeComponent(r, c);
+                return;
+            }
+
+            // 檢測開關按鈕區域 (僅撥動開關支援點擊切換)
+            const isSwitchButton = target && target.closest('.switch-toggle-zone');
+            if (comp.type === 'switch' && isSwitchButton) {
+                sound.playToggle();
+                comp.state.closed = !comp.state.closed;
+                return; 
+            }
+
+            // 輕觸按鈕點擊則無需任何特殊切換(因在Down/Up已被自動處理)，其餘零件正常旋轉
+            if (comp.type !== 'button') {
+                sound.playClick();
+                comp.rotation = (comp.rotation + 1) % 4;
+            }
+        }
+
+        // --- 8. 事件綁定 ---
+        function setupEventListeners() {
+            const toolSelect = document.getElementById('tool-select');
+            const toolDelete = document.getElementById('tool-delete');
+            const muteBtn = document.getElementById('btn-mute');
+            const muteIcon = document.getElementById('mute-icon');
+            const muteText = document.getElementById('mute-text');
+
+            muteBtn.addEventListener('click', () => {
+                sound.muted = !sound.muted;
+                muteIcon.textContent = sound.muted ? '🔇' : '🔊';
+                muteText.textContent = sound.muted ? '靜音模式' : '有聲模式';
+                if (sound.muted) {
+                    sound.stopBuzzer();
+                } else {
+                    sound.playClick();
+                    simulateCapacitorsAndCircuit();
+                }
+            });
+            
+            toolSelect.addEventListener('click', () => {
+                activeTool = 'select';
+                toolSelect.className = "py-2 px-3 rounded-lg text-xs font-bold border flex items-center justify-center gap-2 transition bg-cyan-600 border-cyan-400 text-white shadow-md shadow-cyan-500/20";
+                toolDelete.className = "py-2 px-3 rounded-lg text-xs font-bold border border-slate-800 bg-slate-950 text-slate-400 hover:text-red-400 hover:border-red-900/50 flex items-center justify-center gap-2 transition";
+                selectedInventoryType = null;
+                updateInventoryUI();
+            });
+
+            toolDelete.addEventListener('click', () => {
+                activeTool = 'delete';
+                toolDelete.className = "py-2 px-3 rounded-lg text-xs font-bold border flex items-center justify-center gap-2 transition bg-red-600 border-red-400 text-white shadow-md shadow-red-500/20";
+                toolSelect.className = "py-2 px-3 rounded-lg text-xs font-bold border border-slate-800 bg-slate-950 text-slate-400 hover:text-cyan-400 hover:border-cyan-900/50 flex items-center justify-center gap-2 transition";
+                selectedInventoryType = null;
+                updateInventoryUI();
+            });
+
+            document.getElementById('btn-reset').addEventListener('click', () => {
+                sound.playClick();
+                if (activeExampleIndex !== null) {
+                    applyExampleCircuit(activeExampleIndex);
+                } else {
+                    loadLevel(currentLevelIndex);
+                }
+            });
+
+            document.getElementById('btn-next-level').addEventListener('click', () => {
+                sound.playClick();
+                document.getElementById('success-overlay').classList.add('hidden');
+                if (currentLevelIndex < LEVELS.length - 1) {
+                    loadLevel(currentLevelIndex + 1);
+                } else {
+                    loadLevel(0);
+                }
+            });
+        }
+
+        // --- 9. 關卡載入與 UI 生成 ---
+        function initLevelList() {
+            const listContainer = document.getElementById('level-list');
+            listContainer.innerHTML = '';
+            LEVELS.forEach((lvl, idx) => {
+                const btn = document.createElement('button');
+                btn.className = `level-btn-item text-left p-3 rounded-xl border text-sm font-semibold flex justify-between items-center gap-3 min-w-0 transition ${
+                    idx === 0 
+                    ? 'border-amber-500/80 bg-amber-950/20 text-amber-200 shadow-md shadow-amber-500/5' 
+                    : 'border-slate-800 bg-slate-950/50 text-slate-300 hover:border-slate-700 hover:bg-slate-900'
+                }`;
+                btn.innerHTML = `
+                    <span class="min-w-0 truncate">第 ${lvl.id} 關: ${lvl.title.split('：')[0]}</span>
+                    <span class="shrink-0 text-xs px-2 py-0.5 rounded ${lvl.id === 5 ? 'bg-indigo-900 text-indigo-300' : 'bg-slate-800 text-slate-400'}">
+                        ${lvl.id === 5 ? '無盡沙盒' : '挑戰'}
+                    </span>
+                `;
+                btn.onclick = () => {
+                    sound.playClick();
+                    loadLevel(idx);
+                };
+                listContainer.appendChild(btn);
+            });
+        }
+
+        function initExampleList() {
+            const listContainer = document.getElementById('example-list');
+            listContainer.innerHTML = '';
+
+            EXAMPLE_CIRCUITS.forEach((example, idx) => {
+                const btn = document.createElement('button');
+                btn.className = 'example-btn-item text-left p-3 rounded-xl border border-slate-800 bg-slate-950/50 text-slate-300 hover:border-cyan-700/80 hover:bg-cyan-950/20 transition min-w-0';
+                btn.innerHTML = `
+                    <span class="flex items-center justify-between gap-2 min-w-0">
+                        <span class="font-bold text-sm truncate">${example.name}</span>
+                        <span class="shrink-0 text-[10px] px-2 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-900/70">${example.badge}</span>
+                    </span>
+                    <span class="block text-xs text-slate-500 mt-1 leading-relaxed">${example.desc}</span>
+                `;
+                btn.onclick = () => {
+                    sound.playClick();
+                    applyExampleCircuit(idx);
+                };
+                listContainer.appendChild(btn);
+            });
+        }
+
+        function createBoardComponent(type, rotation = 0, stateOverrides = {}) {
+            const state = {};
+            if (type === 'switch' || type === 'button') {
+                state.closed = false;
+            } else if (type === 'capacitor') {
+                state.charge = 0;
+                state.discharging = false;
+                state.connectedToSource = false;
+            } else if (type === 'buzzer') {
+                state.correctPolarity = false;
+            }
+
+            return {
+                type,
+                rotation,
+                state: { ...state, ...stateOverrides },
+                fixed: false,
+                energized: false,
+                voltage: 0,
+                voltageDrop: 0,
+                current: 0,
+                exitDir: null,
+                entryDir: null,
+                flowSegments: [],
+                flowDirection: 'forward'
+            };
+        }
+
+        function applyExampleCircuit(exampleIndex) {
+            const example = EXAMPLE_CIRCUITS[exampleIndex];
+            if (!example || SANDBOX_LEVEL_INDEX < 0) return;
+
+            loadLevel(SANDBOX_LEVEL_INDEX);
+
+            const sandbox = LEVELS[SANDBOX_LEVEL_INDEX];
+            const [cols, rows] = sandbox.gridSize;
+            boardGrid = Array.from({ length: rows }, () => Array(cols).fill(null));
+
+            example.parts.forEach(part => {
+                if (part.r < 0 || part.r >= rows || part.c < 0 || part.c >= cols) return;
+                boardGrid[part.r][part.c] = createBoardComponent(
+                    part.type,
+                    part.rotation || 0,
+                    part.state || {}
+                );
+                if (levelInventory[part.type] !== undefined && levelInventory[part.type] > 0) {
+                    levelInventory[part.type]--;
+                }
+            });
+
+            document.getElementById('level-title').textContent = `範例：${example.name}`;
+            document.getElementById('level-desc').textContent = example.desc;
+            document.getElementById('current-level-label').textContent = `目前：範例 ${example.name}`;
+            activeExampleIndex = exampleIndex;
+
+            document.querySelectorAll('.example-btn-item').forEach((btn, idx) => {
+                btn.className = idx === exampleIndex
+                    ? 'example-btn-item text-left p-3 rounded-xl border border-cyan-400/80 bg-cyan-950/30 text-cyan-100 shadow-md shadow-cyan-500/10 transition min-w-0'
+                    : 'example-btn-item text-left p-3 rounded-xl border border-slate-800 bg-slate-950/50 text-slate-300 hover:border-cyan-700/80 hover:bg-cyan-950/20 transition min-w-0';
+            });
+
+            selectedInventoryType = null;
+            lastCircuitRenderSignature = '';
+            updateInventoryUI();
+            simulateCapacitorsAndCircuit();
+        }
+
+        function loadLevel(levelIndex) {
+            currentLevelIndex = levelIndex;
+            activeExampleIndex = null;
+            const lvl = LEVELS[levelIndex];
+
+            const btns = document.querySelectorAll('.level-btn-item');
+            btns.forEach((btn, idx) => {
+                if (idx === levelIndex) {
+                    btn.className = "level-btn-item text-left p-3 rounded-xl border text-sm font-semibold flex justify-between items-center gap-3 min-w-0 transition border-amber-500/80 bg-amber-950/20 text-amber-200 shadow-md shadow-amber-500/5";
+                } else {
+                    btn.className = "level-btn-item text-left p-3 rounded-xl border text-sm font-semibold flex justify-between items-center gap-3 min-w-0 transition border-slate-800 bg-slate-950/50 text-slate-300 hover:border-slate-700 hover:bg-slate-900";
+                }
+            });
+            document.querySelectorAll('.example-btn-item').forEach(btn => {
+                btn.className = 'example-btn-item text-left p-3 rounded-xl border border-slate-800 bg-slate-950/50 text-slate-300 hover:border-cyan-700/80 hover:bg-cyan-950/20 transition min-w-0';
+            });
+
+            document.getElementById('level-title').textContent = lvl.title;
+            document.getElementById('level-desc').textContent = lvl.desc;
+            document.getElementById('current-level-label').textContent = `目前：第 ${lvl.id} 關 ${lvl.title}`;
+            document.getElementById('success-overlay').classList.add('hidden');
+            document.getElementById('alert-banner').classList.add('hidden');
+
+            levelInventory = { ...lvl.inventory };
+            selectedInventoryType = null;
+
+            const [cols, rows] = lvl.gridSize;
+            boardGrid = [];
+            for (let r = 0; r < rows; r++) {
+                const rArr = [];
+                for (let c = 0; c < cols; c++) {
+                    rArr.push(null);
+                }
+                boardGrid.push(rArr);
+            }
+
+            if (lvl.fixed) {
+                lvl.fixed.forEach(fix => {
+                    boardGrid[fix.r][fix.c] = {
+                        type: fix.type,
+                        rotation: fix.rotation || 0,
+                        fixed: true,
+                        state: fix.type === 'switch' ? { closed: false } : (fix.type === 'capacitor' ? { charge: 0 } : {})
+                    };
+                });
+            }
+
+            document.getElementById('tool-select').click();
+
+            renderBoard();
+            updateInventoryUI();
+            solveCircuit();
+        }
+
+        // --- 10. 元件清單 UI 更新 ---
+        function updateInventoryUI() {
+            const list = document.getElementById('inventory-list');
+            list.innerHTML = '';
+
+            const keys = Object.keys(levelInventory);
+            keys.forEach(key => {
+                const count = levelInventory[key];
+                if (count <= 0) return;
+
+                const compMeta = COMPONENT_TYPES[key];
+                const card = document.createElement('div');
+                
+                const isSelected = selectedInventoryType === key && activeTool === 'select';
+                card.className = `relative min-w-0 max-w-full p-3 rounded-xl border select-none flex flex-col items-center justify-between h-28 text-center transition-all cursor-grab active:cursor-grabbing overflow-hidden ${
+                    isSelected 
+                    ? 'border-cyan-400 bg-cyan-950/40 shadow-lg shadow-cyan-500/10 scale-102' 
+                    : 'border-slate-800 bg-slate-900/60 hover:bg-slate-800/80 hover:border-slate-700'
+                }`;
+
+                card.style.touchAction = 'none';
+
+                // 註冊自定義 Pointer Drag 事件
+                card.addEventListener('pointerdown', (e) => {
+                    if (e.button !== 0 && e.pointerType === 'mouse') return;
+                    startDrag(e, { source: 'inventory', type: key });
+                });
+
+                const svgPreview = getComponentSVGMini(key);
+
+                card.innerHTML = `
+                    <div class="w-12 h-12 shrink-0 flex items-center justify-center mb-1 pointer-events-none">
+                        ${svgPreview}
+                    </div>
+                    <div class="text-[11px] font-bold text-slate-200 truncate w-full pointer-events-none">${compMeta.name}</div>
+                    <span class="absolute top-1.5 right-1.5 text-[9px] font-black px-1.5 py-0.5 rounded ${
+                        count > 20 ? 'bg-indigo-950 text-indigo-300' : 'bg-slate-950 text-slate-400'
+                    } pointer-events-none">
+                        ${count > 20 ? '無限' : 'x' + count}
+                    </span>
+                `;
+
+                list.appendChild(card);
+            });
+
+            const indicator = document.getElementById('place-mode-indicator');
+            if (activeTool === 'delete') {
+                indicator.textContent = '❌ 當前為：拆除模式 (點擊畫板上積木即可回收)';
+                indicator.className = 'text-xs bg-red-950 text-red-300 px-2 py-1 rounded border border-red-800 min-w-0 truncate';
+            } else if (selectedInventoryType) {
+                const meta = COMPONENT_TYPES[selectedInventoryType];
+                indicator.textContent = `已選中：[${meta.name}]，按住可拖入，或直接點選空地放置`;
+                indicator.className = 'text-xs bg-amber-950 text-amber-300 px-2 py-1 rounded border border-amber-800 animate-pulse min-w-0 truncate';
+            } else {
+                indicator.textContent = '👆 提示：拖拽積木直接放入；點選積木後直接點空地也可以放置';
+                indicator.className = 'text-xs bg-slate-900 text-slate-400 px-2 py-1 rounded border border-slate-800 min-w-0 truncate';
+            }
+        }
+
+        // --- 11. 電路拼板 UI 渲染 ---
+        function renderBoard() {
+            const board = document.getElementById('circuit-board');
+            const rows = boardGrid.length;
+            const cols = boardGrid[0].length;
+
+            board.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+            board.innerHTML = '';
+
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    const comp = boardGrid[r][c];
+                    const cell = document.createElement('div');
+                    cell.className = "board-cell w-20 h-20 md:w-24 md:h-24 bg-slate-950/80 rounded-xl border border-slate-900/60 flex items-center justify-center relative select-none hover:border-slate-800 transition overflow-hidden";
+                    cell.setAttribute('data-r', r);
+                    cell.setAttribute('data-c', c);
+
+                    if (comp) {
+                        const outerDiv = document.createElement('div');
+                        let isShort = comp.type === 'battery' && boardGrid.some(row => row.some(item => item && item.type === 'battery' && item.state.shortCircuit));
+                        outerDiv.className = `w-[92%] h-[92%] rounded-xl relative flex items-center justify-center block-3d overflow-hidden ${
+                            isShort ? 'short-active' : ''
+                        }`;
+                        
+                        outerDiv.style.transform = `rotate(${comp.rotation * 90}deg)`;
+                        outerDiv.style.transition = 'transform 0.22s cubic-bezier(0.175, 0.885, 0.32, 1.2)';
+                        outerDiv.style.touchAction = 'none';
+
+                        if (!comp.fixed) {
+                            outerDiv.classList.add('cursor-grab', 'active:cursor-grabbing');
+                            
+                            // 綁定自定義 Pointer 拖拽與精密點擊系統
+                            outerDiv.addEventListener('pointerdown', (e) => {
+                                if (e.button !== 0 && e.pointerType === 'mouse') return;
+                                startDrag(e, { source: 'board', r: r, c: c, comp: comp });
+                            });
+                        } else {
+                            outerDiv.classList.add('cursor-default');
+                            const lock = document.createElement('div');
+                            lock.className = "absolute top-1 left-1 text-[10px] opacity-40 z-30";
+                            lock.textContent = "🔒";
+                            cell.appendChild(lock);
+                        }
+
+                        // 將 r, c 傳入 SVG 生成器，保證 ID 對應 100% 精準無誤
+                        outerDiv.innerHTML = getComponentSVG(comp, r, c);
+                        cell.appendChild(outerDiv);
+
+                        // --- 實作：電壓與電流顯示 HUD 面板 ---
+                        if (comp.energized && comp.current > 0) {
+                            const hud = document.createElement('div');
+                            hud.className = "absolute bottom-1 left-1 right-1 bg-slate-950/90 border border-slate-800/80 rounded px-1 py-0.5 text-[9px] font-mono text-cyan-400 flex justify-between items-center z-10 select-none pointer-events-none shadow-sm";
+                            
+                            // 顯示該元件的實際壓降（電池顯示源電壓）
+                            let vText = '0V';
+                            if (comp.type === 'battery') {
+                                vText = `源: ${comp.voltage.toFixed(1)}V`;
+                            } else {
+                                const drop = comp.voltageDrop !== undefined ? comp.voltageDrop : 0;
+                                vText = `降: ${drop.toFixed(1)}V`;
+                            }
+
+                            const iText = comp.current ? `${(comp.current * 1000).toFixed(1)}mA` : '0mA';
+                            hud.innerHTML = `<span>${vText}</span><span>${iText}</span>`;
+                            cell.appendChild(hud);
+                        }
+                    } else {
+                        cell.onclick = () => {
+                            if (activeTool === 'select' && selectedInventoryType) {
+                                placeComponent(r, c, selectedInventoryType);
+                            }
+                        };
+                    }
+                    board.appendChild(cell);
+                }
+            }
+        }
+
+        // --- 12. 放置與移除積木邏輯 ---
+        function placeComponent(r, c, type) {
+            if (levelInventory[type] <= 0) return;
+
+            sound.playClick();
+            
+            const state = {};
+            if (type === 'switch' || type === 'button') {
+                state.closed = false;
+            } else if (type === 'capacitor') {
+                state.charge = 0;
+            }
+
+            boardGrid[r][c] = createBoardComponent(type, 0, state);
+
+            levelInventory[type]--;
+            
+            if (levelInventory[type] <= 0) {
+                selectedInventoryType = null;
+            }
+
+            renderBoard();
+            updateInventoryUI();
+            simulateCapacitorsAndCircuit();
+        }
+
+        function removeComponent(r, c) {
+            const comp = boardGrid[r][c];
+            if (!comp || comp.fixed) return;
+
+            sound.playClick();
+            
+            levelInventory[comp.type]++;
+            boardGrid[r][c] = null;
+
+            renderBoard();
+            updateInventoryUI();
+            simulateCapacitorsAndCircuit();
+        }
+
+        // --- 13. 物理求解器 (DFS & 真實電壓降、0.7V 規則) ---
+        function simulateCapacitorsAndCircuit() {
+            solveCircuit();
+            const renderSignature = getCircuitRenderSignature();
+            if (!isDragging && renderSignature !== lastCircuitRenderSignature) {
+                lastCircuitRenderSignature = renderSignature;
+                renderBoard();
+            } else {
+                renderCapacitorUIOnly();
+            }
+        }
+
+        function getCircuitRenderSignature() {
+            return boardGrid.map(row => row.map(comp => {
+                if (!comp) return '.';
+                return [
+                    comp.type,
+                    comp.rotation,
+                    comp.energized ? 1 : 0,
+                    Math.round((comp.current || 0) * 100000),
+                    Math.round((comp.voltageDrop || 0) * 100),
+                    Math.round((comp.state?.charge || 0) * 10),
+                    comp.state?.discharging ? 1 : 0,
+                    comp.state?.connectedToSource ? 1 : 0,
+                    (comp.flowSegments || []).map(seg => `${seg.entryDir}>${seg.exitDir}:${Math.round((seg.current || 0) * 100000)}`).join(','),
+                    comp.entryDir ?? '',
+                    comp.exitDir ?? '',
+                    comp.state?.closed ? 1 : 0,
+                    comp.state?.shortCircuit ? 1 : 0,
+                    comp.state?.correctPolarity ? 1 : 0
+                ].join(':');
+            }).join('|')).join('/');
+        }
+
+        function solveCircuit() {
+            const rows = boardGrid.length;
+            const cols = boardGrid[0].length;
+
+            // 1. 初始化重置所有物理屬性
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    const comp = boardGrid[r][c];
+                    if (comp) {
+                        comp.energized = false;
+                        comp.voltage = 0;
+                        comp.voltageDrop = 0;
+                        comp.current = 0;
+                        comp.exitDir = null;
+                        comp.entryDir = null;
+                        comp.flowSegments = [];
+                        comp.flowDirection = 'forward';
+                        if (comp.type === 'capacitor') {
+                            comp.state.discharging = false;
+                            comp.state.connectedToSource = false;
+                        }
+                        if (comp.type === 'battery') {
+                            comp.state.shortCircuit = false;
+                        }
+                        if (comp.type === 'buzzer') {
+                            comp.state.correctPolarity = false;
+                        }
+                    }
+                }
+            }
+
+            // 2. 尋找所有主動電源
+            const sources = [];
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    const comp = boardGrid[r][c];
+                    if (comp) {
+                        if (comp.type === 'battery') {
+                            sources.push({ r, c, comp, voltage: 9.0 }); // 9V 電池
+                        }
+                    }
+                }
+            }
+
+            let globalShortCircuit = false;
+
+            // 3. 對每顆電源進行路徑尋找與電路網格求解
+            sources.forEach(src => {
+                const rotation = src.comp.rotation;
+                const posDir = (1 + rotation) % 4; // 正極
+                const negDir = (3 + rotation) % 4; // 負極
+
+                const startOffset = getOffsetForDir(posDir);
+                const startR = src.r + startOffset.r;
+                const startC = src.c + startOffset.c;
+
+                const visited = new Set();
+                visited.add(`${src.r},${src.c}`);
+
+                const activePaths = [];
+
+                function dfs(currR, currC, entryDir, currentPath) {
+                    if (currR < 0 || currR >= rows || currC < 0 || currC >= cols) return;
+                    const comp = boardGrid[currR][currC];
+                    if (!comp) return;
+
+                    if (!hasConnectionAtDir(comp, entryDir)) return;
+                    
+                    // 任何開關 (switch 或 button) 必須處於 closed 狀態才導通
+                    if ((comp.type === 'switch' || comp.type === 'button') && !comp.state.closed) return;
+
+                    // LED 0.7V 極性與導通性判斷
+                    if (comp.type === 'led-green' || comp.type === 'led-red') {
+                        const anode = (3 + comp.rotation) % 4; // 陽極
+                        if (entryDir !== anode) return; 
+                    }
+
+                    // 蜂鳴器極性判斷
+                    if (comp.type === 'buzzer') {
+                        const buzzerPos = (1 + comp.rotation) % 4;
+                        if (entryDir !== buzzerPos) {
+                            comp.state.correctPolarity = false;
+                            return;
+                        } else {
+                            comp.state.correctPolarity = true;
+                        }
+                    }
+
+                    if (comp.type === 'capacitor') {
+                        const capPos = (1 + comp.rotation) % 4;
+                        comp.state.isChargingForward = (entryDir === capPos);
+                    }
+
+                    // 成功回到負極
+                    if (currR === src.r && currC === src.c) {
+                        if (entryDir === negDir) {
+                            activePaths.push([...currentPath]);
+                        }
+                        return;
+                    }
+
+                    if (comp.type === 'battery' && comp !== src.comp) return;
+
+                    const nextDirs = getActiveDirs(comp).filter(d => d !== entryDir);
+                    
+                    nextDirs.forEach(exitDir => {
+                        const offset = getOffsetForDir(exitDir);
+                        const nextR = currR + offset.r;
+                        const nextC = currC + offset.c;
+                        const key = `${nextR},${nextC}`;
+
+                        const isStartSrc = (nextR === src.r && nextC === src.c);
+                        if (!visited.has(key) || isStartSrc) {
+                            if (!isStartSrc) visited.add(key);
+                            currentPath.push({ r: currR, c: currC, entryDir, exitDir, comp });
+                            
+                            const nextEntryDir = (exitDir + 2) % 4;
+                            dfs(nextR, nextC, nextEntryDir, currentPath);
+
+                            currentPath.pop();
+                            if (!isStartSrc) visited.delete(key);
+                        }
+                    });
+                }
+
+                const nextEntryDir = (posDir + 2) % 4;
+                dfs(startR, startC, nextEntryDir, []);
+
+                // 4. 理想化 KVL 迴路壓降與電流計算
+                if (activePaths.length > 0) {
+                    let sourceTotalCurrent = 0;
+
+                    const seenPathSignatures = new Set();
+                    activePaths.forEach(activePath => {
+                        const pathSignature = activePath.map(node => `${node.r},${node.c}:${node.entryDir}->${node.exitDir}`).join('|');
+                        if (seenPathSignatures.has(pathSignature)) return;
+                        seenPathSignatures.add(pathSignature);
+
+                        const componentsInLoop = activePath.map(p => p.comp);
+                    
+                        const diodes = componentsInLoop.filter(c => c.type === 'led-green' || c.type === 'led-red');
+                        const resistors = componentsInLoop.filter(c => c.type === 'resistor');
+                        const buzzers = componentsInLoop.filter(c => c.type === 'buzzer');
+
+                        const diodeThreshold = diodes.length * 0.7;
+                        const buzzerThreshold = buzzers.length * 0.5;
+                        const totalThreshold = diodeThreshold + buzzerThreshold;
+                        const capacitors = componentsInLoop.filter(c => c.type === 'capacitor');
+                        const capBackVoltage = capacitors.reduce((sum, c) => sum + src.voltage * ((c.state.charge || 0) / 100), 0);
+
+                        if (src.voltage >= totalThreshold) {
+                            const vAvail = Math.max(0, src.voltage - totalThreshold - capBackVoltage); 
+                        
+                        // 🤖【理想化導線與LED阻抗】：
+                        // 1. 直線/L型/T分流器/閉合開關為 0 歐姆理想導體。
+                        // 2. LED方塊為了防止直接與9V連接造成短路，內建 330 歐姆限流電阻。
+                        // 3. 1K電阻為 1000 歐姆，蜂鳴器為 150 歐姆。
+                            let totalR = 0;
+                            componentsInLoop.forEach(c => {
+                                if (c.type === 'resistor') totalR += 1000;
+                                else if (c.type === 'led-green' || c.type === 'led-red') totalR += 330; // 內建安全電阻
+                                else if (c.type === 'buzzer') totalR += 150;
+                                else if (c.type === 'capacitor') totalR += CAP_SERIES_RESISTANCE;
+                            });
+
+                            let current = 0;
+
+                            // 判斷是否為短路（如果迴路總阻抗小於 100 歐姆，視為嚴重短路）
+                            if (totalR <= 0 && capacitors.length === 0) {
+                                current = vAvail / 10; // 電池極小內阻
+                                if (src.comp.type === 'battery') {
+                                    src.comp.state.shortCircuit = true;
+                                    globalShortCircuit = true;
+                                }
+                            } else if (totalR <= 0) {
+                                return;
+                            } else if (totalR < 100 && capacitors.length === 0) {
+                                current = vAvail / 10; // 電池極小內阻
+                                if (src.comp.type === 'battery') {
+                                    src.comp.state.shortCircuit = true;
+                                    globalShortCircuit = true;
+                                }
+                            } else {
+                                current = vAvail / totalR; // 正常導通電流
+                            }
+
+                            capacitors.forEach(cap => {
+                                cap.state.connectedToSource = true;
+                            });
+
+                            if (current <= MIN_VISIBLE_CURRENT) {
+                                capacitors.forEach(cap => {
+                                    if ((cap.state.charge || 0) > 99.2) cap.state.charge = 100;
+                                });
+                                return;
+                            }
+
+                            sourceTotalCurrent += current;
+                            let currentV = src.voltage;
+
+                            activePath.forEach(pathNode => {
+                                const comp = pathNode.comp;
+                                comp.energized = true;
+                                comp.voltage = Math.max(comp.voltage || 0, currentV);
+                                comp.current = (comp.current || 0) + current;
+                                comp.entryDir = pathNode.entryDir;
+                                comp.exitDir = pathNode.exitDir; 
+                                comp.flowSegments.push({
+                                    entryDir: pathNode.entryDir,
+                                    exitDir: pathNode.exitDir,
+                                    current
+                                });
+
+                                const defaultEntry = (3 + comp.rotation) % 4;
+                                if (pathNode.entryDir === defaultEntry) {
+                                    comp.flowDirection = 'forward';
+                                } else {
+                                    comp.flowDirection = 'reverse';
+                                }
+
+                                // 計算此元件產生的真實壓降 (配合內建內阻)
+                                let drop = 0;
+                                if (comp.type === 'led-green' || comp.type === 'led-red') {
+                                    drop = 0.7 + current * 330; // 0.7V 門檻 + 330歐姆內阻降壓
+                                } else if (comp.type === 'buzzer') {
+                                    drop = 0.5 + current * 150;
+                                } else if (comp.type === 'resistor') {
+                                    drop = current * 1000; // 1KΩ 降壓
+                                } else if (comp.type === 'capacitor') {
+                                    comp.state.connectedToSource = true;
+                                    drop = src.voltage * ((comp.state.charge || 0) / 100) + current * CAP_SERIES_RESISTANCE;
+                                } else {
+                                    drop = 0.0; // 理想導體/開關壓降為 0
+                                }
+                                comp.voltageDrop = Math.max(comp.voltageDrop || 0, drop);
+                                currentV = Math.max(0, currentV - drop);
+                            });
+                        }
+                    });
+
+                    src.comp.energized = sourceTotalCurrent > 0;
+                    src.comp.voltage = src.voltage;
+                    src.comp.current = sourceTotalCurrent;
+                    src.comp.entryDir = negDir;
+                    src.comp.exitDir = posDir;
+                    src.comp.flowSegments = sourceTotalCurrent > 0
+                        ? [{ entryDir: negDir, exitDir: posDir, current: sourceTotalCurrent }]
+                        : [];
+                }
+            });
+
+            // 5. 模擬電容器充放電
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    const comp = boardGrid[r][c];
+                    if (comp && comp.type === 'capacitor') {
+                        if (comp.state.connectedToSource) {
+                            if (comp.current > MIN_VISIBLE_CURRENT) {
+                                const deltaPercent = (comp.current * CAP_SIM_DT / CAPACITANCE_FARADS) / 9.0 * 100;
+                                comp.state.charge = Math.min(100, (comp.state.charge || 0) + deltaPercent);
+                            } else if ((comp.state.charge || 0) > 99.6) {
+                                comp.state.charge = 100;
+                            }
+                        } else if (comp.state.charge > 0) {
+                            const dischargePath = findLocalDischargeLoop(r, c);
+                            if (dischargePath && dischargePath.length > 0) {
+                                const diodes = dischargePath.filter(node => node.comp.type === 'led-green' || node.comp.type === 'led-red');
+                                const resistors = dischargePath.filter(node => node.comp.type === 'resistor');
+                                const buzzers = dischargePath.filter(node => node.comp.type === 'buzzer');
+                                const capVoltage = 9.0 * (comp.state.charge / 100);
+                                const threshold = diodes.length * 0.7;
+
+                                if (capVoltage >= threshold) {
+                                    comp.state.discharging = true;
+                                    
+                                    const R_resistor = resistors.length * 1000;
+                                    const R_leds = diodes.length * 330;
+                                    const R_buzzers = buzzers.length * 150;
+                                    const totalR = R_resistor + R_leds + R_buzzers || CAP_SERIES_RESISTANCE; 
+                                    const current = (capVoltage - threshold) / totalR;
+                                    if (current <= MIN_VISIBLE_CURRENT) {
+                                        comp.state.discharging = false;
+                                        comp.state.charge = 0;
+                                        comp.energized = false;
+                                        comp.current = 0;
+                                        comp.voltage = 0;
+                                        comp.entryDir = null;
+                                        comp.exitDir = null;
+                                        dischargePath.forEach(pathNode => {
+                                            pathNode.comp.energized = false;
+                                            pathNode.comp.current = 0;
+                                            pathNode.comp.voltage = 0;
+                                            pathNode.comp.voltageDrop = 0;
+                                            pathNode.comp.entryDir = null;
+                                            pathNode.comp.exitDir = null;
+                                            pathNode.comp.flowSegments = [];
+                                        });
+                                        return;
+                                    }
+                                    const deltaPercent = (current * CAP_SIM_DT / CAPACITANCE_FARADS) / 9.0 * 100;
+                                    comp.state.charge = Math.max(0, comp.state.charge - deltaPercent);
+
+                                    comp.energized = true;
+                                    comp.voltage = capVoltage;
+                                    comp.current = current;
+                                    
+                                    const rotation = comp.rotation;
+                                    comp.entryDir = (3 + rotation) % 4; // 負極
+                                    comp.exitDir = (1 + rotation) % 4;  // 正極
+                                    comp.flowSegments = [{
+                                        entryDir: comp.entryDir,
+                                        exitDir: comp.exitDir,
+                                        current
+                                    }];
+
+                                    let currentV = capVoltage;
+                                    dischargePath.forEach(pathNode => {
+                                        const pComp = pathNode.comp;
+                                        pComp.energized = true;
+                                        pComp.voltage = currentV;
+                                        pComp.current = current;
+                                        pComp.entryDir = pathNode.entryDir;
+                                        pComp.exitDir = pathNode.exitDir;
+                                        pComp.flowSegments.push({
+                                            entryDir: pathNode.entryDir,
+                                            exitDir: pathNode.exitDir,
+                                            current
+                                        });
+
+                                        const defaultEntry = (3 + pComp.rotation) % 4;
+                                        if (pathNode.entryDir === defaultEntry) {
+                                            pComp.flowDirection = 'forward';
+                                        } else {
+                                            pComp.flowDirection = 'reverse';
+                                        }
+                                        
+                                        let drop = 0;
+                                        if (pComp.type === 'led-green' || pComp.type === 'led-red') {
+                                            drop = 0.7 + current * 330;
+                                        } else if (pComp.type === 'resistor') {
+                                            drop = current * 1000;
+                                        }
+                                        pComp.voltageDrop = drop;
+                                        currentV = Math.max(0, currentV - drop);
+                                    });
+                                } else {
+                                    comp.state.discharging = false;
+                                    comp.state.charge = 0;
+                                    comp.energized = false;
+                                    comp.current = 0;
+                                    comp.voltage = 0;
+                                    comp.entryDir = null;
+                                    comp.exitDir = null;
+                                    dischargePath.forEach(pathNode => {
+                                        pathNode.comp.energized = false;
+                                        pathNode.comp.current = 0;
+                                        pathNode.comp.voltage = 0;
+                                        pathNode.comp.voltageDrop = 0;
+                                        pathNode.comp.entryDir = null;
+                                        pathNode.comp.exitDir = null;
+                                        pathNode.comp.flowSegments = [];
+                                    });
+                                }
+                            } else {
+                                comp.state.discharging = false;
+                                comp.state.charge = 0;
+                                comp.energized = false;
+                                comp.current = 0;
+                                comp.voltage = 0;
+                                comp.entryDir = null;
+                                comp.exitDir = null;
+                                comp.flowSegments = [];
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 6. 聲音與警報控制
+            let anyBuzzerActive = false;
+            let loudestBuzzerCurrent = 0;
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    const comp = boardGrid[r][c];
+                    if (comp && comp.type === 'buzzer' && comp.energized && comp.state.correctPolarity && comp.current > 0) {
+                        anyBuzzerActive = true;
+                        loudestBuzzerCurrent = Math.max(loudestBuzzerCurrent, comp.current || 0);
+                    }
+                }
+            }
+
+            if (anyBuzzerActive) {
+                sound.startBuzzer(loudestBuzzerCurrent);
+                document.querySelectorAll('.buzzer-element').forEach(el => el.classList.add('buzz-active'));
+            } else {
+                sound.stopBuzzer();
+                document.querySelectorAll('.buzzer-element').forEach(el => el.classList.remove('buzz-active'));
+            }
+
+            const alertBanner = document.getElementById('alert-banner');
+            if (globalShortCircuit) {
+                alertBanner.classList.remove('hidden');
+                sound.playShortWarning();
+            } else {
+                alertBanner.classList.add('hidden');
+            }
+
+            checkLevelVictory();
+        }
+
+        function findLocalDischargeLoop(capR, capC) {
+            const rows = boardGrid.length;
+            const cols = boardGrid[0].length;
+            const cap = boardGrid[capR][capC];
+            const rotation = cap.rotation;
+
+            const posDir = (1 + rotation) % 4;
+            const negDir = (3 + rotation) % 4;
+
+            const pathCells = [];
+            const visited = new Set();
+            visited.add(`${capR},${capC}`);
+
+            let foundLoop = false;
+            const startOffset = getOffsetForDir(posDir);
+            const startR = capR + startOffset.r;
+            const startC = capC + startOffset.c;
+
+            function dfsDischarge(currR, currC, entryDir, currentPath) {
+                if (currR < 0 || currR >= rows || currC < 0 || currC >= cols) return;
+                const comp = boardGrid[currR][currC];
+                if (!comp) return;
+
+                if (comp.type === 'battery') return;
+                if (!hasConnectionAtDir(comp, entryDir)) return;
+                
+                // 任何放電路徑開關同樣需要 closed
+                if ((comp.type === 'switch' || comp.type === 'button') && !comp.state.closed) return;
+
+                if (comp.type === 'led-green' || comp.type === 'led-red') {
+                    const anode = (3 + comp.rotation) % 4;
+                    if (entryDir !== anode) return;
+                }
+
+                if (comp.type === 'buzzer') {
+                    const buzzerPos = (1 + comp.rotation) % 4;
+                    if (entryDir !== buzzerPos) {
+                        comp.state.correctPolarity = false;
+                        return;
+                    }
+                    comp.state.correctPolarity = true;
+                }
+
+                if (currR === capR && currC === capC) {
+                    if (entryDir === negDir) {
+                        foundLoop = true;
+                        currentPath.forEach(node => pathCells.push(node));
+                    }
+                    return;
+                }
+
+                const nextDirs = getActiveDirs(comp).filter(d => d !== entryDir);
+                nextDirs.forEach(exitDir => {
+                    const offset = getOffsetForDir(exitDir);
+                    const nextR = currR + offset.r;
+                    const nextC = currC + offset.c;
+                    const key = `${nextR},${nextC}`;
+
+                    const isStartCap = (nextR === capR && nextC === capC);
+                    if (!visited.has(key) || isStartCap) {
+                        if (!isStartCap) visited.add(key);
+                        currentPath.push({ r: currR, c: currC, entryDir, exitDir, comp });
+                        dfsDischarge(nextR, nextC, (exitDir + 2) % 4, currentPath);
+                        currentPath.pop();
+                        if (!isStartCap) visited.delete(key);
+                    }
+                });
+            }
+
+            dfsDischarge(startR, startC, (posDir + 2) % 4, []);
+            return foundLoop ? pathCells : null;
+        }
+
+        function renderCapacitorUIOnly() {
+            const rows = boardGrid.length;
+            const cols = boardGrid[0].length;
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    const comp = boardGrid[r][c];
+                    if (comp && comp.type === 'capacitor') {
+                        const bar = document.getElementById(`cap-charge-bar-${r}-${c}`);
+                        const text = document.getElementById(`cap-charge-text-${r}-${c}`);
+                        if (bar && text) {
+                            const percent = Math.max(0, Math.min(100, comp.state.charge || 0));
+                            const voltage = 9.0 * (percent / 100);
+                            bar.style.strokeDasharray = `${percent}, 100`;
+                            text.textContent = `${voltage.toFixed(1)}V`;
+                        }
+                    }
+                }
+            }
+        }
+
+        // --- 13. 電路方向輔助函式 ---
+        function getOffsetForDir(dir) {
+            const offsets = [
+                { r: -1, c: 0 },
+                { r: 0, c: 1 },
+                { r: 1, c: 0 },
+                { r: 0, c: -1 }
+            ];
+            return offsets[dir];
+        }
+
+        // 判定接口導通
+        function hasConnectionAtDir(comp, dir) {
+            const meta = COMPONENT_TYPES[comp.type];
+            const baseDir = (dir - comp.rotation + 4) % 4;
+            return meta.basePorts[baseDir];
+        }
+
+        function getActiveDirs(comp) {
+            const meta = COMPONENT_TYPES[comp.type];
+            const dirs = [];
+            for (let d = 0; d < 4; d++) {
+                if (hasConnectionAtDir(comp, d)) {
+                    dirs.push(d);
+                }
+            }
+            return dirs;
+        }
+
+        // --- 14. 通關判定與灑花特效 ---
+        function checkLevelVictory() {
+            const lvl = LEVELS[currentLevelIndex];
+            const win = lvl.winCheck(boardGrid);
+            if (win) {
+                const overlay = document.getElementById('success-overlay');
+                if (overlay.classList.contains('hidden')) {
+                    sound.playSuccess();
+                    overlay.classList.remove('hidden');
+                    spawnConfetti();
+                }
+            }
+        }
+
+        function spawnConfetti() {
+            const overlay = document.getElementById('success-overlay');
+            const colors = ['#f59e0b', '#10b981', '#3b82f6', '#ec4899', '#8b5cf6'];
+            
+            for (let i = 0; i < 40; i++) {
+                const conf = document.createElement('div');
+                conf.className = 'confetti';
+                conf.style.backgroundColor = colors[Math.floor(Math.random() * colors.length)];
+                conf.style.left = `${Math.random() * 100}%`;
+                conf.style.top = `-20px`;
+                conf.style.width = `${Math.random() * 8 + 5}px`;
+                conf.style.height = `${Math.random() * 8 + 5}px`;
+                conf.style.animationDelay = `${Math.random() * 1.0}s`;
+                conf.style.animationDuration = `${Math.random() * 1.5 + 1.5}s`;
+                overlay.appendChild(conf);
+            }
+        }
+
+        // --- 15. 元件精密 SVG 向量圖生成系統 ---
+        function getComponentSVG(comp, r, c) {
+            const isEnergized = comp.energized && comp.current > 0;
+            const flowClass = isEnergized ? 'flow-active' : '';
+            const flowColor = isEnergized ? '#f59e0b' : '#4b5563'; 
+            const strokeWidth = isEnergized ? '4.5' : '3.5';
+
+            const pegMetalColor = '#cbd5e1';
+            const pegBorderColor = '#475569';
+            
+            let pegsSVG = '';
+            const meta = COMPONENT_TYPES[comp.type];
+            
+            // 繪製高擬真銀色雙觸點磁吸片，完美圍繞積木邊緣
+            if (meta.basePorts[0]) { 
+                pegsSVG += `
+                    <rect x="36" y="-7" width="10" height="8" rx="2" fill="${pegMetalColor}" stroke="${pegBorderColor}" stroke-width="1.2"/>
+                    <rect x="54" y="-7" width="10" height="8" rx="2" fill="${pegMetalColor}" stroke="${pegBorderColor}" stroke-width="1.2"/>
+                `;
+            }
+            if (meta.basePorts[1]) { 
+                pegsSVG += `
+                    <rect x="99" y="36" width="8" height="10" rx="2" fill="${pegMetalColor}" stroke="${pegBorderColor}" stroke-width="1.2"/>
+                    <rect x="99" y="54" width="8" height="10" rx="2" fill="${pegMetalColor}" stroke="${pegBorderColor}" stroke-width="1.2"/>
+                `;
+            }
+            if (meta.basePorts[2]) { 
+                pegsSVG += `
+                    <rect x="36" y="99" width="10" height="8" rx="2" fill="${pegMetalColor}" stroke="${pegBorderColor}" stroke-width="1.2"/>
+                    <rect x="54" y="99" width="10" height="8" rx="2" fill="${pegMetalColor}" stroke="${pegBorderColor}" stroke-width="1.2"/>
+                `;
+            }
+            if (meta.basePorts[3]) { 
+                pegsSVG += `
+                    <rect x="-7" y="36" width="8" height="10" rx="2" fill="${pegMetalColor}" stroke="${pegBorderColor}" stroke-width="1.2"/>
+                    <rect x="-7" y="54" width="8" height="10" rx="2" fill="${pegMetalColor}" stroke="${pegBorderColor}" stroke-width="1.2"/>
+                `;
+            }
+
+            let bodyContent = '';
+
+            switch (comp.type) {
+                case 'wire-i':
+                    bodyContent = `
+                        <path d="M 0,50 L 100,50" stroke="#4b5563" stroke-width="6.5" stroke-linecap="round" fill="none"/>
+                    `;
+                    break;
+                case 'wire-l':
+                    bodyContent = `
+                        <path d="M 100,50 L 50,50 L 50,100" stroke="#4b5563" stroke-width="6.5" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+                    `;
+                    break;
+                case 'wire-t':
+                    bodyContent = `
+                        <path d="M 0,50 L 100,50 M 50,50 L 50,0" stroke="#4b5563" stroke-width="6.5" stroke-linejoin="round" stroke-linecap="round" fill="none"/>
+                    `;
+                    break;
+                case 'battery':
+                    bodyContent = `
+                        <!-- 電池主體外殼 -->
+                        <rect x="15" y="15" width="70" height="70" rx="12" fill="#111827" stroke="#374151" stroke-width="2.5"/>
+                        <!-- 絲印線與極性 -->
+                        <text x="24" y="28" fill="#9ca3af" font-size="11" font-weight="900" text-anchor="middle">-</text>
+                        <text x="76" y="28" fill="#eab308" font-size="11" font-weight="900" text-anchor="middle">+</text>
+                        <text x="50" y="28" fill="#eab308" font-size="10" font-weight="900" text-anchor="middle">9V</text>
+                        <!-- 幾何對稱絲印 (以y=50對齊) -->
+                        <line x1="36" y1="36" x2="36" y2="64" stroke="#fff" stroke-width="3"/>
+                        <line x1="43" y1="42" x2="43" y2="58" stroke="#fff" stroke-width="5"/>
+                        <line x1="50" y1="36" x2="50" y2="64" stroke="#fff" stroke-width="3"/>
+                        <line x1="57" y1="42" x2="57" y2="58" stroke="#fff" stroke-width="5"/>
+                        <line x1="64" y1="32" x2="64" y2="68" stroke="#fff" stroke-width="3"/>
+                        <!-- 導線 -->
+                        <path d="M 0,50 L 36,50 M 64,50 L 100,50" stroke="#4b5563" stroke-width="4" fill="none"/>
+                    `;
+                    break;
+                case 'switch':
+                    // 🎛️【撥動開關】：點擊保持，附帶金屬操作鈕與紅色指示燈
+                    const isClosed = comp.state.closed;
+                    bodyContent = `
+                        <!-- 開關底殼 -->
+                        <rect x="18" y="18" width="64" height="64" rx="10" fill="#1e293b" stroke="#475569" stroke-width="2.5"/>
+                        <path d="M 0,50 L 30,50 M 70,50 L 100,50" stroke="#4b5563" stroke-width="4" fill="none"/>
+                        
+                        <!-- 撥動操作桿 -->
+                        ${isClosed 
+                            ? `<line x1="30" y1="50" x2="70" y2="50" stroke="#94a3b8" stroke-width="7" stroke-linecap="round"/>`
+                            : `<line x1="30" y1="50" x2="66" y2="32" stroke="#64748b" stroke-width="7" stroke-linecap="round"/>`
+                        }
+                        
+                        <!-- 狀態指示燈 (ON時發光，OFF時熄滅) -->
+                        <circle cx="50" cy="28" r="4.5" fill="${isClosed ? '#ef4444' : '#334155'}" filter="${isClosed ? 'drop-shadow(0 0 4px #ef4444)' : 'none'}"/>
+
+                        <!-- 點擊熱區 -->
+                        <circle class="switch-toggle-zone cursor-pointer" cx="50" cy="50" r="30" fill="transparent" stroke="none" />
+                        <circle cx="${isClosed ? 50 : 47}" cy="${isClosed ? 50 : 38}" r="9.5" fill="#ef4444" class="pointer-events-none filter drop-shadow"/>
+                        
+                        <!-- 絲印開關符號 -->
+                        <circle cx="30" cy="72" r="2.5" fill="#fff"/>
+                        <circle cx="70" cy="72" r="2.5" fill="#fff"/>
+                        <line x1="30" y1="72" x2="60" y2="60" stroke="#fff" stroke-width="2"/>
+                    `;
+                    break;
+                case 'button':
+                    // 🔘【輕觸按鈕】：按住不放時下沉，圓形按壓式
+                    const isBtnActive = comp.state.closed;
+                    bodyContent = `
+                        <!-- 按鈕圓形外殼與基座 -->
+                        <rect x="18" y="18" width="64" height="64" rx="12" fill="#111827" stroke="#374151" stroke-width="2"/>
+                        <path d="M 0,50 L 25,50 M 75,50 L 100,50" stroke="#4b5563" stroke-width="4" fill="none"/>
+                        
+                        <!-- 外圈凹槽 -->
+                        <circle cx="50" cy="46" r="22" fill="#1e293b" stroke="#334155" stroke-width="2.5"/>
+
+                        <!-- 按鈕本體 (彈起狀態高3D陰影，按下狀態扁平且發出紅色霓虹接觸光圈) -->
+                        ${isBtnActive 
+                            ? `<circle cx="50" cy="46" r="16" fill="#dc2626" stroke="#f87171" stroke-width="3" filter="drop-shadow(0 0 8px rgba(239,68,68,0.8))" />`
+                            : `<circle cx="50" cy="44" r="18" fill="#ef4444" stroke="#f87171" stroke-width="1" filter="drop-shadow(0 4px 6px rgba(0,0,0,0.6))" />`
+                        }
+                        
+                        <!-- 標準輕觸按鈕開關絲印符號 (放在下半部) -->
+                        <circle cx="35" cy="74" r="2" fill="#fff"/>
+                        <circle cx="65" cy="74" r="2" fill="#fff"/>
+                        <line x1="33" y1="69" x2="63" y2="59" stroke="#fff" stroke-width="2"/>
+                    `;
+                    break;
+                case 'led-green':
+                case 'led-red':
+                    const ledColor = comp.type === 'led-green' ? '#10b981' : '#ef4444';
+                    const ledBrightness = isEnergized ? Math.min(1, Math.sqrt(Math.max(0, comp.current) / 0.02)) : 0;
+                    const ledRadius = (7 + ledBrightness * 7).toFixed(1);
+                    const ledFillOpacity = isEnergized ? (0.16 + ledBrightness * 0.84).toFixed(2) : '1';
+                    const ledHighlightOpacity = isEnergized ? (0.05 + ledBrightness * 0.75).toFixed(2) : '0.1';
+                    const glowClass = isEnergized ? `filter="drop-shadow(0 0 ${(4 + ledBrightness * 13).toFixed(1)}px ${ledColor})"` : '';
+                    bodyContent = `
+                        <path d="M 0,50 L 32,50 M 68,50 L 100,50" stroke="#4b5563" stroke-width="4" fill="none"/>
+                        
+                        <path d="M 32,34 L 32,66 L 62,50 Z" fill="none" stroke="#fff" stroke-width="2.5"/>
+                        <line x1="62" y1="34" x2="62" y2="66" stroke="#fff" stroke-width="3"/>
+                        <path d="M 40,25 L 32,17 M 42,17 L 32,17 L 32,27" fill="none" stroke="#fff" stroke-width="1.8"/>
+                        <path d="M 52,25 L 44,17 M 54,17 L 44,17 L 44,27" fill="none" stroke="#fff" stroke-width="1.8"/>
+
+                        <!-- 發光判斷：電路中必須產生正向電流 -->
+                        <circle cx="50" cy="50" r="${isEnergized ? ledRadius : '13'}" fill="${isEnergized ? ledColor : '#374151'}" opacity="${ledFillOpacity}" ${glowClass} stroke="#4b5563" stroke-width="1.5"/>
+                        <circle cx="46" cy="46" r="${isEnergized ? (2.5 + ledBrightness * 2.5).toFixed(1) : '4.5'}" fill="#fff" opacity="${ledHighlightOpacity}"/>
+                    `;
+                    break;
+                case 'resistor':
+                    // 1K電阻符號
+                    bodyContent = `
+                        <path d="M 0,50 L 22,50 M 78,50 L 100,50" stroke="#4b5563" stroke-width="4" fill="none"/>
+                        <path d="M 22,50 L 29,32 L 38,68 L 47,32 L 56,68 L 65,32 L 74,68 L 78,50" fill="none" stroke="#fff" stroke-width="3" stroke-linejoin="round"/>
+                        <text x="50" y="28" fill="#fff" font-size="10" font-weight="900" text-anchor="middle">1K</text>
+                    `;
+                    break;
+                case 'buzzer':
+                    const isBuzzerPolCorrect = comp.state.correctPolarity;
+                    bodyContent = `
+                        <path d="M 0,50 L 18,50 M 82,50 L 100,50" stroke="#4b5563" stroke-width="4" fill="none"/>
+                        <circle cx="50" cy="50" r="33" fill="#1f2937" stroke="#4b5563" stroke-width="2.5" class="buzzer-element"/>
+                        <circle cx="50" cy="38" r="7" fill="#000" stroke="#4b5563" stroke-width="1.5"/>
+                        <text x="70" y="36" fill="#eab308" font-size="11" font-weight="900" text-anchor="middle">+</text>
+                        <path d="M 38,50 L 46,50 L 54,60 L 54,40 L 46,50" fill="#fff" stroke="#fff" stroke-width="1.5"/>
+                        <!-- 聲音漣漪動畫 -->
+                        ${isEnergized && isBuzzerPolCorrect && comp.current > 0
+                            ? `<path class="buzz-active" d="M 60,50 Q 65,44 65,50 M 67,48 Q 73,38 73,50" fill="none" stroke="#eab308" stroke-width="2.2" stroke-linecap="round"/>`
+                            : ''
+                        }
+                    `;
+                    break;
+                case 'capacitor':
+                    const capPercent = Math.max(0, Math.min(100, comp.state?.charge || 0));
+                    const capVoltageText = `${(9.0 * (capPercent / 100)).toFixed(1)}V`;
+                    bodyContent = `
+                        <path d="M 0,50 L 44,50 M 56,50 L 100,50" stroke="#4b5563" stroke-width="4" fill="none"/>
+                        
+                        <circle cx="50" cy="50" r="33" fill="#111827" stroke="#374151" stroke-width="2.5"/>
+                        <text x="24" y="34" fill="#9ca3af" font-size="11" font-weight="900" text-anchor="middle">-</text>
+                        <text x="76" y="34" fill="#eab308" font-size="11" font-weight="900" text-anchor="middle">+</text>
+                        <text x="50" y="25" fill="#10b981" font-size="8" font-weight="900" text-anchor="middle">1000uF</text>
+                        
+                        <line x1="44" y1="34" x2="44" y2="66" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
+                        <path d="M 56,34 Q 50,50 56,66" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round"/>
+                        
+                        <circle cx="50" cy="50" r="28" fill="none" stroke="#1e293b" stroke-width="3"/>
+                        <circle id="cap-charge-bar-${r}-${c}" cx="50" cy="50" r="28" pathLength="100" fill="none" stroke="#10b981" stroke-width="3" 
+                            stroke-dasharray="${capPercent}, 100" stroke-linecap="round" transform="rotate(-90 50 50)" style="transition: stroke-dasharray 0.1s linear;" />
+                        
+                        <text id="cap-charge-text-${r}-${c}" x="50" y="79" fill="#10b981" font-size="11" font-weight="black" text-anchor="middle">${capVoltageText}</text>
+                    `;
+                    break;
+            }
+
+            // --- 🤖 【精準向量連續流動慢速箭頭生成器】 🤖 ---
+            // 根據 KVL 實際電流流向，從 entryDir 到 exitDir 動態繪製一體化發光路徑並實施 Slow-Motion 箭頭動畫！
+            let flowDefsSVG = '';
+            let dynamicFlowPathSVG = '';
+
+            if (isEnergized) {
+                const innerPort = (dir) => {
+                    const inset = 28;
+                    const port = getPortCoords(dir);
+                    if (dir === 0) return { x: port.x, y: inset };
+                    if (dir === 1) return { x: 100 - inset, y: port.y };
+                    if (dir === 2) return { x: port.x, y: 100 - inset };
+                    return { x: inset, y: port.y };
+                };
+                const segmentKey = (seg) => `${seg.entryDir}>${seg.exitDir}`;
+                const combinedSegments = [];
+                const segmentIndex = new Map();
+                const rawSegments = (comp.flowSegments && comp.flowSegments.length)
+                    ? comp.flowSegments
+                    : (comp.entryDir !== undefined && comp.entryDir !== null && comp.exitDir !== undefined && comp.exitDir !== null
+                        ? [{ entryDir: comp.entryDir, exitDir: comp.exitDir, current: comp.current || 0 }]
+                        : []);
+
+                rawSegments.forEach(seg => {
+                    if ((seg.current || 0) <= MIN_VISIBLE_CURRENT) return;
+                    const key = segmentKey(seg);
+                    if (!segmentIndex.has(key)) {
+                        segmentIndex.set(key, combinedSegments.length);
+                        combinedSegments.push({ ...seg });
+                    } else {
+                        combinedSegments[segmentIndex.get(key)].current += seg.current || 0;
+                    }
+                });
+
+                const markerId = `current-arrow-${r}-${c}`.replace(/[^a-zA-Z0-9_-]/g, '_');
+                if (combinedSegments.length) {
+                    flowDefsSVG = `
+                        <defs>
+                            <marker id="${markerId}" viewBox="0 0 8 8" refX="6.5" refY="4" markerWidth="3.2" markerHeight="3.2" orient="auto-start-reverse">
+                                <path d="M 0 0 L 8 4 L 0 8 z" fill="#fbbf24" />
+                            </marker>
+                        </defs>
+                    `;
+                }
+
+                const hasCentralIcon = !comp.type.startsWith('wire-');
+                dynamicFlowPathSVG = combinedSegments.flatMap(seg => {
+                    const localEntry = (seg.entryDir - comp.rotation + 4) % 4;
+                    const localExit = (seg.exitDir - comp.rotation + 4) % 4;
+                    const start = getPortCoords(localEntry);
+                    const end = getPortCoords(localExit);
+                    const animPath = Math.abs(localEntry - localExit) === 2
+                        ? `M ${start.x},${start.y} L ${end.x},${end.y}`
+                        : `M ${start.x},${start.y} L 50,50 L ${end.x},${end.y}`;
+                    const paths = hasCentralIcon
+                        ? [
+                            `M ${start.x},${start.y} L ${innerPort(localEntry).x},${innerPort(localEntry).y}`,
+                            `M ${innerPort(localExit).x},${innerPort(localExit).y} L ${end.x},${end.y}`
+                        ]
+                        : [animPath];
+
+                    return paths.map(path => `
+                        <path d="${path}" class="current-flow-path" stroke="${flowColor}" stroke-opacity="0.38" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+                        <path d="${path}" class="${flowClass}" stroke="${flowColor}" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round" fill="none" marker-end="url(#${markerId})" />
+                    `);
+                }).join('');
+            }
+
+            return `
+                <svg viewBox="0 0 100 100" class="w-full h-full" style="overflow: visible;">
+                    ${flowDefsSVG}
+                    ${pegsSVG}
+                    ${bodyContent}
+                    ${dynamicFlowPathSVG}
+                </svg>
+            `;
+        }
+
+        function getComponentSVGMini(type) {
+            let svgCore = '';
+            switch (type) {
+                case 'wire-i':
+                    svgCore = `<path d="M 10,50 L 90,50" stroke="#fff" stroke-width="12" stroke-linecap="round"/>`;
+                    break;
+                case 'wire-l':
+                    svgCore = `<path d="M 90,50 L 50,50 L 50,90" stroke="#fff" stroke-width="12" stroke-linejoin="round" stroke-linecap="round"/>`;
+                    break;
+                case 'wire-t':
+                    svgCore = `<path d="M 10,50 L 90,50 M 50,50 L 50,10" stroke="#fff" stroke-width="12" stroke-linejoin="round" stroke-linecap="round"/>`;
+                    break;
+                case 'battery':
+                    svgCore = `
+                        <rect x="20" y="20" width="60" height="60" rx="10" fill="#1e293b" stroke="#fff" stroke-width="5"/>
+                        <text x="50" y="56" fill="#fff" font-size="16" font-weight="900" text-anchor="middle">9V</text>
+                    `;
+                    break;
+                case 'switch':
+                    svgCore = `
+                        <rect x="20" y="20" width="60" height="60" rx="8" fill="#1e293b" stroke="#fff" stroke-width="4"/>
+                        <line x1="30" y1="50" x2="70" y2="30" stroke="#fff" stroke-width="8" stroke-linecap="round"/>
+                        <circle cx="50" cy="28" r="3" fill="#ef4444"/>
+                    `;
+                    break;
+                case 'button':
+                    svgCore = `
+                        <rect x="20" y="20" width="60" height="60" rx="8" fill="#111827" stroke="#fff" stroke-width="4"/>
+                        <circle cx="50" cy="50" r="16" fill="#ef4444" stroke="#fff" stroke-width="2"/>
+                    `;
+                    break;
+                case 'led-green':
+                    svgCore = `
+                        <circle cx="50" cy="50" r="28" fill="#10b981" filter="drop-shadow(0 0 4px #10b981)"/>
+                        <path d="M 35,38 L 35,62 L 58,50 Z" fill="#fff"/>
+                        <line x1="58" y1="38" x2="58" y2="62" stroke="#fff" stroke-width="5"/>
+                    `;
+                    break;
+                case 'led-red':
+                    svgCore = `
+                        <circle cx="50" cy="50" r="28" fill="#ef4444" filter="drop-shadow(0 0 4px #ef4444)"/>
+                        <path d="M 35,38 L 35,62 L 58,50 Z" fill="#fff"/>
+                        <line x1="58" y1="38" x2="58" y2="62" stroke="#fff" stroke-width="5"/>
+                    `;
+                    break;
+                case 'resistor':
+                    svgCore = `
+                        <path d="M 10,50 L 25,50 L 35,30 L 45,70 L 55,30 L 65,70 L 75,50 L 90,50" fill="none" stroke="#fff" stroke-width="8" stroke-linejoin="round"/>
+                    `;
+                    break;
+                case 'buzzer':
+                    svgCore = `
+                        <circle cx="50" cy="50" r="32" fill="#374151" stroke="#fff" stroke-width="5"/>
+                        <path d="M 33,55 L 43,55 L 55,67 L 55,33 L 43,55" fill="#fff" stroke="#fff" stroke-width="4"/>
+                    `;
+                    break;
+                case 'capacitor':
+                    svgCore = `
+                        <circle cx="50" cy="50" r="32" fill="#111827" stroke="#fff" stroke-width="5"/>
+                        <line x1="40" y1="32" x2="40" y2="68" stroke="#fff" stroke-width="8" stroke-linecap="round"/>
+                        <line x1="60" y1="32" x2="60" y2="68" stroke="#fff" stroke-width="8" stroke-linecap="round"/>
+                    `;
+                    break;
+            }
+
+            return `
+                <svg viewBox="0 0 100 100" class="w-10 h-10">
+                    ${svgCore}
+                </svg>
+            `;
+        }
+
+    </script>
+</body>
+</html>
