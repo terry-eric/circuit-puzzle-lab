@@ -183,6 +183,8 @@
                 </div>
             </div>
 
+            <p id="dc-model-note" role="status" hidden class="text-xs text-amber-300 border border-amber-900/50 p-2 rounded-lg"></p>
+
             <!-- 主畫板 -->
             <div class="bg-slate-950 border-2 border-slate-800 rounded-3xl p-6 shadow-2xl flex flex-col items-center justify-center relative min-h-[500px] overflow-hidden">
                 
@@ -508,18 +510,7 @@
                     'wire-i': 2
                 },
                 fixed: [],
-                winCheck: (grid) => {
-                    let ledFoundAndEnergized = false;
-                    for (let r = 0; r < grid.length; r++) {
-                        for (let c = 0; c < grid[r].length; c++) {
-                            const comp = grid[r][c];
-                            if (comp && comp.type === 'led-green' && comp.energized && comp.current > 0) {
-                                ledFoundAndEnergized = true;
-                            }
-                        }
-                    }
-                    return ledFoundAndEnergized;
-                }
+                winCheck: (grid) => hasRequiredDCPath(grid, 7, {'led-green':1,resistor:2,switch:4,button:4})
             },
             {
                 id: 2,
@@ -537,20 +528,7 @@
                     'wire-i': 4
                 },
                 fixed: [],
-                winCheck: (grid) => {
-                    let ledActive = false;
-                    let buzzerActive = false;
-                    for (let r = 0; r < grid.length; r++) {
-                        for (let c = 0; c < grid[r].length; c++) {
-                            const comp = grid[r][c];
-                            if (comp && comp.energized && comp.current > 0) {
-                                if (comp.type === 'led-green') ledActive = true;
-                                if (comp.type === 'buzzer' && comp.state.correctPolarity) buzzerActive = true;
-                            }
-                        }
-                    }
-                    return ledActive && buzzerActive;
-                }
+                winCheck: (grid) => hasParallelLoads(grid)
             },
             {
                 id: 3,
@@ -566,20 +544,7 @@
                     'wire-i': 4
                 },
                 fixed: [],
-                winCheck: (grid) => {
-                    let redLedActive = false;
-                    let activeSwitches = 0;
-                    for (let r = 0; r < grid.length; r++) {
-                        for (let c = 0; c < grid[r].length; c++) {
-                            const comp = grid[r][c];
-                            if (comp) {
-                                if (comp.type === 'led-red' && comp.energized && comp.current > 0) redLedActive = true;
-                                if ((comp.type === 'switch' || comp.type === 'button') && comp.state.closed) activeSwitches++;
-                            }
-                        }
-                    }
-                    return redLedActive && activeSwitches === 2;
-                }
+                winCheck: (grid) => hasRequiredDCPath(grid, 7, {'led-red':1,switch:2,button:4})
             },
             {
                 id: 4,
@@ -748,8 +713,10 @@
             setupEventListeners();
             setupGlobalDragEvents();
             
-            // 啟動電容充放電與即時電路刷新定時器 (100ms 一次)
-            capacitorTimer = setInterval(simulateCapacitorsAndCircuit, 100);
+            // 只有電容狀態會隨時間改變；直流在實際棋盤／開關互動時求解。
+            capacitorTimer = setInterval(() => {
+                if(boardGrid.some(row=>row.some(c=>c&&c.type==='capacitor')))simulateCapacitorsAndCircuit();
+            },100);
         };
 
         // --- 6. 全域拖曳事件監聽 ---
@@ -1419,6 +1386,210 @@
             }).join('|')).join('/');
         }
 
+        // Single-source DC: contract ideal wire/switch nets, solve KCL over the
+        // existing 9 V, 1kΩ, LED (0.7 V + 330Ω), buzzer (0.5 V + 150Ω) model.
+        // Capacitor transients and multiple ideal sources remain the legacy approximation.
+        function solveSingleSourceDC(grid) {
+            const rows = grid.length, cols = grid[0].length;
+            const cells = [], ports = new Map(), parent = [], neighbors = [];
+            const id = (r, c, d) => (r * cols + c) * 4 + d;
+            const makeNode = () => {
+                const n = parent.length;
+                parent.push(n); neighbors.push([]);
+                return n;
+            };
+            const root = n => {
+                while (parent[n] !== n) { parent[n] = parent[parent[n]]; n = parent[n]; }
+                return n;
+            };
+            function connect(a, b) {
+                const ra = root(a), rb = root(b);
+                if (ra !== rb) parent[rb] = ra;
+                neighbors[a].push(b); neighbors[b].push(a);
+            }
+            let source = null;
+            for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+                const comp = grid[r][c];
+                if (!comp) continue;
+                const dirs = getActiveDirs(comp);
+                const cell = {r,c,comp,dirs,p:new Map()};
+                for (const d of dirs) {
+                    const n = makeNode(); cell.p.set(d,n); ports.set(id(r,c,d),n);
+                }
+                if (comp.type.startsWith('wire-') || ((comp.type === 'switch' || comp.type === 'button') && comp.state.closed)) {
+                    cell.hub = makeNode();
+                    for (const n of cell.p.values()) connect(cell.hub,n);
+                }
+                if (comp.type === 'battery') source = cell;
+                cells.push(cell);
+            }
+            if (!source) return {shortCircuit:false, converged:true};
+            for (const cell of cells) for (const d of cell.dirs) {
+                const delta = getOffsetForDir(d), rr=cell.r+delta.r, cc=cell.c+delta.c;
+                if (rr<0||cc<0||rr>=rows||cc>=cols) continue;
+                const other = ports.get(id(rr,cc,(d+2)%4)), n=cell.p.get(d);
+                if (other !== undefined && n < other) connect(n,other);
+            }
+            const posDir = (1 + source.comp.rotation)%4, negDir=(3+source.comp.rotation)%4;
+            const pos=source.p.get(posDir), neg=source.p.get(negDir), positive=root(pos), negative=root(neg);
+            const shortCircuit = positive === negative;
+            const demand = new Float64Array(parent.length);
+            const values = new Map([...new Set(parent.map((_,n)=>root(n)))].map(n=>[n,0]));
+            const branches = [];
+            for (const cell of cells) {
+                const t=cell.comp.type, rotation=cell.comp.rotation;
+                if (!['resistor','led-green','led-red','buzzer'].includes(t)) continue;
+                const aDir=((t==='buzzer'?1:3)+rotation)%4, bDir=(aDir+2)%4;
+                const a=cell.p.get(aDir),b=cell.p.get(bDir),na=root(a),nb=root(b);
+                const resistor=t==='resistor', threshold=resistor?0:t==='buzzer'?.5:.7, ohms=resistor?1000:t==='buzzer'?150:330;
+                const edge={cell,a,b,na,nb,aDir,bDir,resistor,threshold,ohms};
+                branches.push(edge);
+            }
+            const currentAt=(e,va,vb)=>e.resistor?(va-vb)/e.ohms:Math.max(0,(va-vb-e.threshold)/e.ohms);
+            const eps=1e-10;
+            let maxResidual=0, sourceCurrent=0;
+            if (!shortCircuit) {
+                values.set(positive,9);
+                const free=[...values.keys()].filter(n=>n!==positive&&n!==negative);
+                const incident=new Map(free.map(n=>[n,[]]));
+                for(const e of branches) if(e.na!==e.nb) {
+                    if(incident.has(e.na)) incident.get(e.na).push(e);
+                    if(incident.has(e.nb)) incident.get(e.nb).push(e);
+                }
+                const residual=(n,v)=>{
+                    let sum=0;
+                    for(const e of incident.get(n)) {
+                        sum += e.na===n ? currentAt(e,v,values.get(e.nb)) : -currentAt(e,values.get(e.na),v);
+                    }
+                    return sum;
+                };
+                // Each coordinate solves a monotone piecewise-linear KCL equation.
+                // Rail-bounded piecewise-linear interpolation handles floating/disconnected diode nets.
+                // Iterate until *all* non-source nodes satisfy KCL, otherwise do not show results.
+                let converged=false;
+                for(let sweep=0;sweep<1500;sweep++){
+                    for(const n of free){
+                        if(!incident.get(n).length)continue;
+                        if(residual(n,values.get(n))===0)continue;
+                        const knots=[0,9];
+                        for(const e of incident.get(n)) if(!e.resistor) {
+                            const k=e.na===n?values.get(e.nb)+e.threshold:values.get(e.na)-e.threshold;
+                            if(k>0&&k<9)knots.push(k);
+                        }
+                        knots.sort((a,b)=>a-b);
+                        let lo=0,flo=residual(n,0),solution=9;
+                        if(flo>=0)solution=0;
+                        else for(let i=1;i<knots.length;i++){
+                            const hi=knots[i], fhi=residual(n,hi);
+                            if(fhi>=0){solution=lo-flo*(hi-lo)/(fhi-flo);break;}
+                            lo=hi;flo=fhi;
+                        }
+                        values.set(n,Math.max(0,Math.min(9,solution)));
+                    }
+                    maxResidual=free.reduce((max,n)=>Math.max(max,Math.abs(residual(n,values.get(n)))),0);
+                    if(maxResidual<=eps){converged=true;break;}
+                }
+                if(!converged)return {shortCircuit:false,converged:false,maxResidual};
+                for(const e of branches) {
+                    const va=values.get(e.na),vb=values.get(e.nb), signed=currentAt(e,va,vb);
+                    demand[e.a]+=signed; demand[e.b]-=signed;
+                    const comp=e.cell.comp;
+                    comp.dcNets={from:e.na,to:e.nb};
+                    const curr=Math.abs(signed);
+                    if(curr<=MIN_VISIBLE_CURRENT)continue;
+                    const entryDir=signed>0?e.aDir:e.bDir, exitDir=signed>0?e.bDir:e.aDir;
+                    Object.assign(comp,{energized:true,current:curr,voltage:signed>0?va:vb,voltageDrop:Math.abs(va-vb),entryDir,exitDir,flowDirection:entryDir===(3+comp.rotation)%4?'forward':'reverse',flowSegments:[{entryDir,exitDir,current:curr}]});
+                    if(comp.type==='buzzer')comp.state.correctPolarity=true;
+                }
+                // The ideal source current is the total current leaving its positive net.
+                sourceCurrent=demand.reduce((sum,i,n)=>sum+(root(n)===positive?i:0),0);
+                if (sourceCurrent < eps) sourceCurrent=0;
+            } else {
+                // Preserve the game's explicit short warning and 10Ω fault-current illustration.
+                // A shorted ideal source has no valid 9 V nodal solution; loads stay off.
+                sourceCurrent=9/10;
+                source.comp.state.shortCircuit=true;
+            }
+            demand[pos]-=sourceCurrent;demand[neg]+=sourceCurrent;
+            // Ideal-wire voltages are identical within a net. For animation only, choose
+            // a deterministic spanning tree and conserve signed current across every junction.
+            const flow=parent.map(()=>new Map()), visited=new Set();
+            for(let start=0;start<parent.length;start++){
+                if(visited.has(start))continue;
+                const order=[start], from=new Map();visited.add(start);
+                for(let i=0;i<order.length;i++)for(const n of neighbors[order[i]])if(!visited.has(n)){
+                    visited.add(n);from.set(n,order[i]);order.push(n);
+                }
+                const subtotal=new Map(order.map(n=>[n,demand[n]]));
+                for(let i=order.length-1;i>0;i--){
+                    const n=order[i],prev=from.get(n),signed=subtotal.get(n);
+                    flow[prev].set(n,signed);flow[n].set(prev,-signed);
+                    subtotal.set(prev,subtotal.get(prev)+signed);
+                }
+            }
+            for(const cell of cells){
+                if(cell.hub===undefined)continue;
+                const comp=cell.comp, entries=[],exits=[];
+                for(const [dir,p] of cell.p){
+                    const signed=flow[p].get(cell.hub)||0;
+                    if(signed>eps)entries.push({dir,current:signed});
+                    else if(signed<-eps)exits.push({dir,current:-signed});
+                }
+                const curr=entries.reduce((sum,e)=>sum+e.current,0);
+                if(curr<=MIN_VISIBLE_CURRENT)continue;
+                const flowSegments=[];
+                let i=0,j=0;
+                while(i<entries.length&&j<exits.length){
+                    const a=entries[i],b=exits[j],current=Math.min(a.current,b.current);
+                    if(current>eps)flowSegments.push({entryDir:a.dir,exitDir:b.dir,current});
+                    a.current-=current;b.current-=current;
+                    if(a.current<=eps)i++;if(b.current<=eps)j++;
+                }
+                if(!flowSegments.length)continue;
+                const {entryDir,exitDir}=flowSegments[0];
+                Object.assign(comp,{energized:true,current:curr,voltage:values.get(root(cell.hub))||0,voltageDrop:0,entryDir,exitDir,flowDirection:entryDir===(3+comp.rotation)%4?'forward':'reverse',flowSegments});
+            }
+            if(sourceCurrent>MIN_VISIBLE_CURRENT){
+                Object.assign(source.comp,{energized:true,current:sourceCurrent,voltage:shortCircuit?0:9,entryDir:negDir,exitDir:posDir,flowSegments:[{entryDir:negDir,exitDir:posDir,current:sourceCurrent}]});
+            }
+            return {shortCircuit,converged:true,maxResidual};
+        }
+
+        // Require the educational components on a completed, energized source-to-return path.
+        // Level 1/3 do not offer wire-T: this also excludes a switch elsewhere on the board.
+        function hasRequiredDCPath(grid, requiredMask, bits) {
+            const rows=grid.length,cols=grid[0].length;
+            for(let sr=0;sr<rows;sr++)for(let sc=0;sc<cols;sc++){
+                const battery=grid[sr][sc];
+                if(!battery||battery.type!=='battery'||!battery.energized||battery.state.shortCircuit)continue;
+                const pos=(1+battery.rotation)%4, neg=(3+battery.rotation)%4;
+                const visited=new Set([sr*cols+sc]);
+                function trace(r,c,entry,mask){
+                    if(r<0||c<0||r>=rows||c>=cols)return false;
+                    if(r===sr&&c===sc)return entry===neg&&(mask&requiredMask)===requiredMask;
+                    const comp=grid[r][c], key=r*cols+c;
+                    if(!comp||!comp.energized||visited.has(key))return false;
+                    visited.add(key);
+                    for(const seg of comp.flowSegments||[])if(seg.entryDir===entry&&seg.current>MIN_VISIBLE_CURRENT){
+                        const delta=getOffsetForDir(seg.exitDir);
+                        if(trace(r+delta.r,c+delta.c,(seg.exitDir+2)%4,mask|(bits[comp.type]||0))){visited.delete(key);return true;}
+                    }
+                    visited.delete(key);return false;
+                }
+                const delta=getOffsetForDir(pos);
+                if(trace(sr+delta.r,sc+delta.c,(pos+2)%4,0))return true;
+            }
+            return false;
+        }
+
+        function hasParallelLoads(grid) {
+            const all=grid.flat();
+            if(all.some(c=>c&&c.type==='battery'&&c.state.shortCircuit))return false;
+            const led=all.find(c=>c&&c.type==='led-green'&&c.energized&&c.dcNets);
+            const buzz=all.find(c=>c&&c.type==='buzzer'&&c.energized&&c.state.correctPolarity&&c.dcNets);
+            return !!(led&&buzz&&led.dcNets.from===buzz.dcNets.from&&led.dcNets.to===buzz.dcNets.to);
+        }
+
         function solveCircuit() {
             const rows = boardGrid.length;
             const cols = boardGrid[0].length;
@@ -1436,6 +1607,7 @@
                         comp.entryDir = null;
                         comp.flowSegments = [];
                         comp.flowDirection = 'forward';
+                        delete comp.dcNets;
                         if (comp.type === 'capacitor') {
                             comp.state.discharging = false;
                             comp.state.connectedToSource = false;
@@ -1465,7 +1637,20 @@
 
             let globalShortCircuit = false;
 
-            // 3. 對每顆電源進行路徑尋找與電路網格求解
+            const legacyApproximation = sources.length>1 || boardGrid.some(row=>row.some(c=>c&&c.type==='capacitor'));
+            const modelNote=document.getElementById('dc-model-note');
+            let dcResult=null;
+            if (!legacyApproximation) {
+                dcResult=solveSingleSourceDC(boardGrid);
+                globalShortCircuit=dcResult.shortCircuit;
+            }
+            if(modelNote){
+                const note=legacyApproximation?'電容充放電或多電源使用原版簡化示意，未進行完整聯立直流求解。':dcResult&&!dcResult.converged?'此拓撲未能完成穩態聯立求解，暫停顯示數值。':'';
+                if(modelNote.textContent!==note)modelNote.textContent=note;
+                if(modelNote.hidden!==!note)modelNote.hidden=!note;
+            }
+            if (legacyApproximation) {
+            // 3. 原始電容／多電源示意（本次不改暫態模型）
             sources.forEach(src => {
                 const rotation = src.comp.rotation;
                 const posDir = (1 + rotation) % 4; // 正極
@@ -1500,10 +1685,7 @@
                     if (comp.type === 'buzzer') {
                         const buzzerPos = (1 + comp.rotation) % 4;
                         if (entryDir !== buzzerPos) {
-                            comp.state.correctPolarity = false;
                             return;
-                        } else {
-                            comp.state.correctPolarity = true;
                         }
                     }
 
@@ -1622,6 +1804,7 @@
                             activePath.forEach(pathNode => {
                                 const comp = pathNode.comp;
                                 comp.energized = true;
+                                if (comp.type === 'buzzer') comp.state.correctPolarity = true;
                                 comp.voltage = Math.max(comp.voltage || 0, currentV);
                                 comp.current = (comp.current || 0) + current;
                                 comp.entryDir = pathNode.entryDir;
@@ -1738,6 +1921,7 @@
                                     dischargePath.forEach(pathNode => {
                                         const pComp = pathNode.comp;
                                         pComp.energized = true;
+                                        if (pComp.type === 'buzzer') pComp.state.correctPolarity = true;
                                         pComp.voltage = currentV;
                                         pComp.current = current;
                                         pComp.entryDir = pathNode.entryDir;
@@ -1795,6 +1979,8 @@
                         }
                     }
                 }
+            }
+
             }
 
             // 6. 聲音與警報控制
@@ -1866,10 +2052,8 @@
                 if (comp.type === 'buzzer') {
                     const buzzerPos = (1 + comp.rotation) % 4;
                     if (entryDir !== buzzerPos) {
-                        comp.state.correctPolarity = false;
                         return;
                     }
-                    comp.state.correctPolarity = true;
                 }
 
                 if (currR === capR && currC === capC) {
