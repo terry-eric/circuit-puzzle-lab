@@ -259,7 +259,7 @@
 
     <!-- 底部資訊 -->
     <footer class="border-t border-slate-800 bg-slate-950 py-4 px-6 text-center text-xs text-slate-500">
-        電路拼圖模擬器 © 2026 - 磁吸式電子積木教學版。採用 Web Audio 音效與真實 Kirchhoff 物理物理模擬。
+        電路拼圖模擬器 © 2026 - 磁吸式電子積木教學版。採用 Web Audio 音效與真實 Kirchhoff 物理模擬。
     </footer>
 
     <!-- 音效與核心邏輯代碼 -->
@@ -1052,7 +1052,7 @@
                     : 'border-slate-800 bg-slate-950/50 text-slate-300 hover:border-slate-700 hover:bg-slate-900'
                 }`;
                 btn.innerHTML = `
-                    <span class="min-w-0 truncate">第 ${lvl.id} 關: ${lvl.title.split('：')[0]}</span>
+                    <span class="min-w-0 truncate">第 ${lvl.id} 關: ${lvl.title.split('：')[0].replace(/挑戰(?=（|$)/, '')}</span>
                     <span class="shrink-0 text-xs px-2 py-0.5 rounded ${lvl.id === 5 ? 'bg-indigo-900 text-indigo-300' : 'bg-slate-800 text-slate-400'}">
                         ${lvl.id === 5 ? '無盡沙盒' : '挑戰'}
                     </span>
